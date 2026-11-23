@@ -94,7 +94,11 @@ lib/
 - Craft prompts include stronger few-shots (tight soul/scene verses + concrete choruses) and expanded AI-pastiche cliché families (phoenix stacks, workshop filler, midnight-city mood boards).
 - Model shortlist (also in Settings chips): sub `deepseek/deepseek-v4-pro`, `z-ai/glm-5.3`, `meta-llama/llama-4-maverick`; PAYG quality `anthropic/claude-sonnet-5.5`, `anthropic/claude-opus-5.5`.
 
-## Recent agent action (2026-11-18)
+## Recent agent action (2026-11-23)
+
+- **Windows migration pack.** Jay-Storage `Migrate-Windows-2026-11/` (Cursor/git + optional empty `tagline-userdata`). Owner moving back to Windows host **Jay** — use that folder’s **Cursor Prompt**.
+
+## Previous agent action (2026-11-18)
 
 - **Android release signing.** Committed `android/keystore/tagline-release.jks` + `android/key.properties` (Anima/Journey pattern). Release APKs no longer use the debug key; resigned APK uploaded to GitHub Release **v1.0.1**. One-time phone uninstall needed if an older debug-signed build is installed (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`).
 
