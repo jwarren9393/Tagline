@@ -46,3 +46,21 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Secrets / local env
+.env
+.env.*
+
+# Tooling / build artifacts (non-Flutter)
+dist/
+.wrangler/
+node_modules/
+
+# Portable app data (API key, settings, history live here)
+userdata/
+api_key.txt
+settings.json
+
+# Local backup / session export dumps (do not commit)
+*.anima-backup
+*.tagline.json

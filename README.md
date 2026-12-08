@@ -84,7 +84,7 @@ flutter build windows
 flutter run -d android
 # or
 flutter build apk --release
-# Signed with android/keystore/tagline-release.jks (committed; same key on every machine)
+# Optional local signing: android/keystore/*.jks + android/key.properties (gitignored)
 # Output: build/app/outputs/flutter-apk/app-release.apk
 ```
 

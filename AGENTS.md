@@ -94,25 +94,17 @@ lib/
 - Craft prompts include stronger few-shots (tight soul/scene verses + concrete choruses) and expanded AI-pastiche cliché families (phoenix stacks, workshop filler, midnight-city mood boards).
 - Model shortlist (also in Settings chips): sub `deepseek/deepseek-v4-pro`, `z-ai/glm-5.3`, `meta-llama/llama-4-maverick`; PAYG quality `anthropic/claude-sonnet-5.5`, `anthropic/claude-opus-5.5`.
 
-## Recent agent action (2026-11-23)
+## Recent agent action (2026-12-08)
 
-- **Windows migration pack.** Jay-Storage `Migrate-Windows-2026-11/` (Cursor/git + optional empty `tagline-userdata`). Owner moving back to Windows host **Jay** — use that folder’s **Cursor Prompt**.
-
-## Previous agent action (2026-11-18)
-
-- **Android release signing.** Committed `android/keystore/tagline-release.jks` + `android/key.properties` (Anima/Journey pattern). Release APKs no longer use the debug key; resigned APK uploaded to GitHub Release **v1.0.1**. One-time phone uninstall needed if an older debug-signed build is installed (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`).
+- **Public-repo hardening.** Untracked Android release keystore + `key.properties` (kept locally outside git); removed force-track overrides from `android/.gitignore`. Scrubbed machine-specific migration notes from this file. Hardened root `.gitignore` for `.env*`, `userdata/`, backup dumps, and common tooling dirs.
 
 ## Previous agent action (2026-11-18)
 
-- **Kubuntu clean reinstall restore.** Fresh Flutter **3.50.0** / Dart **3.14.0** + Android SDK on internal NVMe. Cloned `main`; Linux release rebuilt + installed with **empty** `userdata/` + `tagline.desktop`. **44** tests passed; smoke-launch OK. Jay-Storage transfer-only (icons/settings/git); no history/API-key restore.
-
-## Previous agent action (2026-11-15)
-
-- **Kubuntu NVMe migration.** Linux portable userdata now uses `<exeDir>/userdata/` (same as Windows). Checkout `~/Git and Cursor/Git Repos/tagline`; install `~/Git and Cursor/Installed Linux Cursor Apps/tagline/` + `tagline.desktop`. Flutter **3.50.0** host; Jay-Storage was transfer-only.
+- **Android release signing.** Introduced release keystore + `key.properties` so release APKs are not debug-signed; resigned APK uploaded to GitHub Release **v1.0.1**. One-time uninstall needed when updating from an older debug-signed install (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`). Signing files are **not** committed (public repo).
 
 ## Previous agent action (2026-11-13)
 
-- **Portable userdata (Boundless-style).** Windows: `<exeDir>/userdata/`. Android: `getExternalStorageDirectory()/userdata/` (USB-visible under `Android/data/com.tagline.tagline/files/userdata`) with documents fallback. History, `settings.json`, `api_key.txt`, and export temp staging all live under that root. One-time migrator copies legacy Documents history + SharedPreferences + secure-storage key. Settings hub shows **Data folder** with copy-to-clipboard. Build **1.0.1+3**.
+- **Portable userdata (Boundless-style).** Windows/Linux: `<exeDir>/userdata/`. Android: `getExternalStorageDirectory()/userdata/` (USB-visible under `Android/data/com.tagline.tagline/files/userdata`) with documents fallback. History, `settings.json`, `api_key.txt`, and export temp staging all live under that root. One-time migrator copies legacy Documents history + SharedPreferences + secure-storage key. Settings hub shows **Data folder** with copy-to-clipboard. Build **1.0.1+3**.
 
 ## Previous agent action (2026-11-09)
 
@@ -129,11 +121,11 @@ lib/
 
 ## Release signing / phone updates
 
-Release APKs are signed with the **committed** key `android/keystore/tagline-release.jks` (settings in `android/key.properties`), so builds from every machine produce installable updates. Personal app — key is kept in-repo on purpose (same as Anima/Journey). Switching from an older debug-signed install needs a one-time `adb uninstall com.tagline.tagline` (userdata under app external files is wiped with uninstall).
+Release APKs use local `android/keystore/tagline-release.jks` + `android/key.properties` when present (both gitignored). Keep a private copy outside the repo for personal builds; without them, release falls back to debug signing. Switching from an older debug-signed install needs a one-time `adb uninstall com.tagline.tagline` (userdata under app external files is wiped with uninstall). Note: the keystore was previously published in git history — treat it as exposed for a truly public threat model and rotate if you need a fresh signing identity.
 
 ## Agent working rules
 
 1. Update **AGENTS.md**, **README.md**, **PROJECT_REFERENCE.md** after meaningful changes.
 2. Prefer prompt/pipeline quality over speculative UI.
 3. No web/iOS/macOS unless requested.
-4. No API keys in git (NanoGPT key stays in `userdata/api_key.txt`). The Android release keystore is committed on purpose so every machine signs the same way.
+4. No API keys or release keystores in git (NanoGPT key stays in `userdata/api_key.txt`; signing files stay local / off-repo).
