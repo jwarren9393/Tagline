@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../services/suno_limits.dart';
 import '../theme/app_theme.dart';
 import 'copy_button.dart';
 
@@ -17,6 +18,7 @@ class OutputPanel extends StatefulWidget {
     this.maxLines,
     this.footer,
     this.actions,
+    this.charGauge,
   });
 
   final String title;
@@ -28,6 +30,7 @@ class OutputPanel extends StatefulWidget {
   final int? maxLines;
   final Widget? footer;
   final List<Widget>? actions;
+  final SunoCharGauge? charGauge;
 
   @override
   State<OutputPanel> createState() => _OutputPanelState();
@@ -96,6 +99,10 @@ class _OutputPanelState extends State<OutputPanel> {
                   ),
                 ),
                 if (widget.actions != null) ...widget.actions!,
+                if (widget.charGauge != null) ...[
+                  _OutputCharGauge(gauge: widget.charGauge!),
+                  const SizedBox(width: 8),
+                ],
                 CopyButton(label: 'Copy', text: widget.text),
               ],
             ),
@@ -145,6 +152,44 @@ class _OutputPanelState extends State<OutputPanel> {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+class _OutputCharGauge extends StatelessWidget {
+  const _OutputCharGauge({required this.gauge});
+  final SunoCharGauge gauge;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color color = switch (gauge.level) {
+      CharGaugeLevel.normal => AppColors.textMuted,
+      CharGaugeLevel.warning => AppColors.amber,
+      CharGaugeLevel.overLimit => AppColors.danger,
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: gauge.level == CharGaugeLevel.normal
+            ? AppColors.inkSoft
+            : color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: gauge.level == CharGaugeLevel.normal
+              ? AppColors.line
+              : color.withValues(alpha: 0.5),
+        ),
+      ),
+      child: Text(
+        gauge.label,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: gauge.level == CharGaugeLevel.normal
+              ? FontWeight.normal
+              : FontWeight.w600,
+          color: color,
+        ),
       ),
     );
   }

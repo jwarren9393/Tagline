@@ -21,6 +21,8 @@ class SecureSettings {
   static const favoritesKey = 'nanogpt_favorite_models';
   static const favoriteGenresKey = 'tagline_favorite_genres';
   static const favoriteMoodsKey = 'tagline_favorite_moods';
+  static const splitModelEnabledKey = 'nanogpt_split_model_enabled';
+  static const fastModelKey = 'nanogpt_fast_model';
 
   static const defaultModel = 'openai/gpt-4o';
 
@@ -103,6 +105,42 @@ class SecureSettings {
     final map = await _readSettings();
     map[modelKey] = model.trim();
     await _writeSettings(map);
+  }
+
+  Future<bool> getSplitModelEnabled() async {
+    final map = await _readSettings();
+    return map[splitModelEnabledKey] == true;
+  }
+
+  Future<void> setSplitModelEnabled(bool value) async {
+    final map = await _readSettings();
+    map[splitModelEnabledKey] = value;
+    await _writeSettings(map);
+  }
+
+  Future<String?> getFastModel() async {
+    final map = await _readSettings();
+    final value = '${map[fastModelKey] ?? ''}'.trim();
+    return value.isEmpty ? null : value;
+  }
+
+  Future<void> setFastModel(String? model) async {
+    final map = await _readSettings();
+    final trimmed = model?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      map.remove(fastModelKey);
+    } else {
+      map[fastModelKey] = trimmed;
+    }
+    await _writeSettings(map);
+  }
+
+  Future<String> getEffectiveFastModel() async {
+    if (await getSplitModelEnabled()) {
+      final fast = await getFastModel();
+      if (fast != null && fast.isNotEmpty) return fast;
+    }
+    return getModel();
   }
 
   Future<String> getBaseUrl() async {

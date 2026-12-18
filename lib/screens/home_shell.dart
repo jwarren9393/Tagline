@@ -10,6 +10,7 @@ import 'idea_intake_screen.dart';
 import 'lyric_rescue_screen.dart';
 import 'results_screen.dart';
 import 'settings_hub_screen.dart';
+import 'songwriting_screen.dart';
 
 class HomeShell extends StatelessWidget {
   const HomeShell({super.key});
@@ -106,6 +107,7 @@ class HomeShell extends StatelessWidget {
                     AppView.rescue => LyricRescueScreen(
                         key: ValueKey('rescue-${gen.ideaEditToken}'),
                       ),
+                    AppView.songwriting => const SongwritingScreen(),
                     AppView.generating => const GeneratingScreen(),
                     AppView.results => const ResultsScreen(),
                   },
@@ -125,27 +127,49 @@ class _ModeSwitcher extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final gen = context.watch<GenerationProvider>();
-    final showIcons = MediaQuery.sizeOf(context).width >= 460;
+    final width = MediaQuery.sizeOf(context).width;
+    final showIcons = width >= 560;
+    final compactLabels = width < 430;
     final selected = switch (gen.view) {
       AppView.rescue => AppView.rescue,
+      AppView.songwriting => AppView.songwriting,
       AppView.results => AppView.results,
       _ => AppView.idea,
     };
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       child: SegmentedButton<AppView>(
         segments: [
           ButtonSegment<AppView>(
             value: AppView.idea,
-            label: const Text('New song', maxLines: 1, softWrap: false),
+            label: Text(
+              compactLabels ? 'New' : 'New song',
+              maxLines: 1,
+              softWrap: false,
+            ),
             icon: showIcons ? const Icon(Icons.auto_awesome, size: 18) : null,
           ),
           ButtonSegment<AppView>(
             value: AppView.rescue,
-            label: const Text('Lyric Rescue', maxLines: 1, softWrap: false),
+            label: Text(
+              compactLabels ? 'Rescue' : 'Lyric Rescue',
+              maxLines: 1,
+              softWrap: false,
+            ),
             icon: showIcons
                 ? const Icon(Icons.healing_outlined, size: 18)
+                : null,
+          ),
+          ButtonSegment<AppView>(
+            value: AppView.songwriting,
+            label: Text(
+              compactLabels ? 'Write' : 'Songwriting',
+              maxLines: 1,
+              softWrap: false,
+            ),
+            icon: showIcons
+                ? const Icon(Icons.edit_note_rounded, size: 18)
                 : null,
           ),
           ButtonSegment<AppView>(
@@ -165,6 +189,8 @@ class _ModeSwitcher extends StatelessWidget {
                     gen.showGenerateMode();
                   case AppView.rescue:
                     gen.showRescueMode();
+                  case AppView.songwriting:
+                    gen.showSongwritingMode();
                   case AppView.results:
                     gen.showSessionMode();
                   case AppView.generating:

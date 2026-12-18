@@ -94,4 +94,49 @@ class SyllableAnalyzer {
       sectionSummaries: sections,
     );
   }
+
+  /// Per-line syllable counts and deviation flags for inline editor display.
+  static Map<int, ({int syllables, bool isOutlier})> analyzeLines(
+    String lyrics,
+  ) {
+    final lines = lyrics.split('\n');
+    final result = <int, ({int syllables, bool isOutlier})>{};
+
+    var currentIndices = <int>[];
+    var currentCounts = <int>[];
+
+    void flush() {
+      if (currentCounts.isEmpty) {
+        currentIndices = [];
+        currentCounts = [];
+        return;
+      }
+      final sorted = List<int>.from(currentCounts)..sort();
+      final mid = sorted.length ~/ 2;
+      final median = sorted.length.isOdd
+          ? sorted[mid].toDouble()
+          : (sorted[mid - 1] + sorted[mid]) / 2.0;
+      for (var i = 0; i < currentIndices.length; i++) {
+        final c = currentCounts[i];
+        final outlier =
+            c > 16 || (currentCounts.length >= 2 && (c - median).abs() > 2.5);
+        result[currentIndices[i]] = (syllables: c, isOutlier: outlier);
+      }
+      currentIndices = [];
+      currentCounts = [];
+    }
+
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i].trimRight();
+      if (line.trim().isEmpty) continue;
+      if (_tagRe.hasMatch(line)) {
+        flush();
+        continue;
+      }
+      currentIndices.add(i);
+      currentCounts.add(countLine(line));
+    }
+    flush();
+    return result;
+  }
 }

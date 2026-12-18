@@ -10,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 import '../models/generation_result.dart';
 import '../models/generation_session.dart';
 import '../models/song_idea.dart';
+import '../models/vibe_profile.dart';
 import 'app_paths.dart';
 
 /// Clipboard packs, share sheets, and portable session import/export.
@@ -142,6 +143,7 @@ class ExportService {
   Map<String, dynamic> universalBackupEnvelope({
     required Map<String, dynamic> settings,
     required List<GenerationSession> sessions,
+    List<VibeProfile> vibes = const [],
     String? apiKey,
   }) =>
       {
@@ -151,17 +153,20 @@ class ExportService {
         'settings': settings,
         if (apiKey != null && apiKey.trim().isNotEmpty) 'apiKey': apiKey.trim(),
         'sessions': sessions.map((s) => s.toJson()).toList(),
+        if (vibes.isNotEmpty) 'vibes': vibes.map((v) => v.toJson()).toList(),
       };
 
   String encodeUniversalBackup({
     required Map<String, dynamic> settings,
     required List<GenerationSession> sessions,
+    List<VibeProfile> vibes = const [],
     String? apiKey,
   }) =>
       const JsonEncoder.withIndent('  ').convert(
         universalBackupEnvelope(
           settings: settings,
           sessions: sessions,
+          vibes: vibes,
           apiKey: apiKey,
         ),
       );
@@ -190,9 +195,17 @@ class ExportService {
               .map((e) => GenerationSession.fromJson(Map<String, dynamic>.from(e)))
               .toList()
           : <GenerationSession>[];
+      final vibesRaw = map['vibes'];
+      final vibes = vibesRaw is List
+          ? vibesRaw
+              .whereType<Map>()
+              .map((e) => VibeProfile.fromJson(Map<String, dynamic>.from(e)))
+              .toList()
+          : <VibeProfile>[];
       return UniversalBackupData(
         settings: settings,
         sessions: sessions,
+        vibes: vibes,
         apiKey: apiKey,
       );
     }
@@ -317,12 +330,14 @@ class ExportService {
   Future<ShareOutcome> exportUniversalBackupFile({
     required Map<String, dynamic> settings,
     required List<GenerationSession> sessions,
+    List<VibeProfile> vibes = const [],
     String? apiKey,
     Rect? sharePositionOrigin,
   }) async {
     final json = encodeUniversalBackup(
       settings: settings,
       sessions: sessions,
+      vibes: vibes,
       apiKey: apiKey,
     );
     const fileName = 'tagline_universal_backup.tagline.json';
@@ -436,11 +451,13 @@ class UniversalBackupData {
   const UniversalBackupData({
     required this.settings,
     required this.sessions,
+    this.vibes = const [],
     this.apiKey,
   });
 
   final Map<String, dynamic> settings;
   final List<GenerationSession> sessions;
+  final List<VibeProfile> vibes;
   final String? apiKey;
 }
 

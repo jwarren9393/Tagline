@@ -3,7 +3,12 @@ import '../prompts/system_prompts.dart';
 import 'deezer_client.dart';
 import 'genius_client.dart';
 import 'musicbrainz_client.dart';
-import 'nanogpt_client.dart' show NanoGptClient, TokenCallback, extractJsonObject;
+import 'nanogpt_client.dart'
+    show
+        NanoGptClient,
+        PipelineCancellationToken,
+        TokenCallback,
+        extractJsonObject;
 
 /// Builds abstract inspiration DNA from artist / song / user-pasted lyrics.
 ///
@@ -33,8 +38,11 @@ class InspirationDnaService {
     required String artist,
     required String song,
     required String lyricsExcerpt,
+    String? model,
     TokenCallback? onToken,
+    PipelineCancellationToken? cancelToken,
   }) async {
+    cancelToken?.throwIfCancelled();
     final a = artist.trim();
     final s = song.trim();
     final pasted = lyricsExcerpt.trim();
@@ -157,7 +165,9 @@ class InspirationDnaService {
       system: SystemPrompts.inspirationDnaSystem(),
       user: user.toString(),
       temperature: 0.55,
+      model: model,
       onToken: onToken,
+      cancelToken: cancelToken,
     );
 
     try {

@@ -6,6 +6,7 @@ import '../models/song_idea.dart';
 import '../providers/generation_provider.dart';
 import '../providers/settings_provider.dart';
 import '../theme/app_theme.dart';
+import '../widgets/vibe_vault_sheet.dart';
 
 /// Paste an existing Suno song and run it through Tagline lyric craft.
 class LyricRescueScreen extends StatefulWidget {
@@ -61,6 +62,7 @@ class _LyricRescueScreenState extends State<LyricRescueScreen> {
       preserveStructureStrictly: _preserveStructure,
       tightenVerseLength: _tightenVerses,
       rewriteChorus: _rewriteChorus,
+      targetBpm: gen.rescueIdea.targetBpm,
     );
     final notes = _notes.text.trim();
     final title = _title.text.trim();
@@ -70,6 +72,7 @@ class _LyricRescueScreenState extends State<LyricRescueScreen> {
             ? notes
             : (title.isNotEmpty ? 'Rescue: $title' : 'Lyric rescue'),
         titleHint: title,
+        targetBpm: gen.rescueIdea.targetBpm,
         mode: 'rescue',
         rescue: rescue,
       ),
@@ -106,6 +109,20 @@ class _LyricRescueScreenState extends State<LyricRescueScreen> {
                         fontWeight: FontWeight.w400,
                       ),
                 ),
+                if (gen.rescueIdea.targetBpm != null) ...[
+                  const SizedBox(height: 10),
+                  InputChip(
+                    avatar: const Icon(
+                      Icons.speed,
+                      size: 16,
+                      color: AppColors.mint,
+                    ),
+                    label: Text(
+                      'Target tempo: ${gen.rescueIdea.targetBpm} BPM (from Songwriting)',
+                    ),
+                    onDeleted: gen.clearRescueTargetBpm,
+                  ),
+                ],
                 if (!settings.hasApiKey) ...[
                   const SizedBox(height: 16),
                   Container(
@@ -282,6 +299,16 @@ class _LyricRescueScreenState extends State<LyricRescueScreen> {
                             },
                       icon: const Icon(Icons.healing_outlined),
                       label: const Text('Rescue lyrics'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: gen.busy
+                          ? null
+                          : () {
+                              _sync(gen);
+                              showVibeVaultSheet(context, forRescue: true);
+                            },
+                      icon: const Icon(Icons.auto_awesome_motion, size: 18),
+                      label: const Text('Vibe Vault'),
                     ),
                     OutlinedButton.icon(
                       onPressed: gen.busy ? null : gen.clearRescueIdea,

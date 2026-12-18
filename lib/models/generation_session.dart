@@ -1,5 +1,6 @@
 import 'generation_result.dart';
 import 'song_idea.dart';
+import 'suno_take.dart';
 
 /// A persisted generation (idea + outputs + optional quality score).
 class GenerationSession {
@@ -15,6 +16,10 @@ class GenerationSession {
     this.sunoFeedback = '',
     this.llmJudgeNotes = '',
     this.abComparison,
+    this.versions = const [],
+    this.currentVersionId,
+    this.lockedLines = const [],
+    this.takes = const [],
   });
 
   final String id;
@@ -34,6 +39,18 @@ class GenerationSession {
 
   /// Last A/B experiment summary, if any.
   AbComparison? abComparison;
+
+  /// In-song version snapshots (capped, keeping initial + recent).
+  List<SongVersion> versions;
+
+  /// Active version id within [versions].
+  String? currentVersionId;
+
+  /// Lines locked by the user to be preserved verbatim across rewrites.
+  List<LockedLine> lockedLines;
+
+  /// Generated Suno takes/links and issue tags logged against this session.
+  List<SunoTake> takes;
 
   String get displayTitle {
     final t = result.title.trim();
@@ -59,6 +76,10 @@ class GenerationSession {
     String? sunoFeedback,
     String? llmJudgeNotes,
     AbComparison? abComparison,
+    List<SongVersion>? versions,
+    String? currentVersionId,
+    List<LockedLine>? lockedLines,
+    List<SunoTake>? takes,
     bool clearEval = false,
     bool clearAb = false,
   }) {
@@ -74,6 +95,10 @@ class GenerationSession {
       sunoFeedback: sunoFeedback ?? this.sunoFeedback,
       llmJudgeNotes: llmJudgeNotes ?? this.llmJudgeNotes,
       abComparison: clearAb ? null : (abComparison ?? this.abComparison),
+      versions: versions ?? this.versions,
+      currentVersionId: currentVersionId ?? this.currentVersionId,
+      lockedLines: lockedLines ?? this.lockedLines,
+      takes: takes ?? this.takes,
     );
   }
 
@@ -89,6 +114,10 @@ class GenerationSession {
         'sunoFeedback': sunoFeedback,
         'llmJudgeNotes': llmJudgeNotes,
         'abComparison': abComparison?.toJson(),
+        'versions': versions.map((v) => v.toJson()).toList(),
+        'currentVersionId': currentVersionId,
+        'lockedLines': lockedLines.map((l) => l.toJson()).toList(),
+        if (takes.isNotEmpty) 'takes': takes.map((t) => t.toJson()).toList(),
       };
 
   factory GenerationSession.fromJson(Map<String, dynamic> json) {
@@ -115,6 +144,22 @@ class GenerationSession {
           : AbComparison.fromJson(
               json['abComparison'] as Map<String, dynamic>,
             ),
+      versions: (json['versions'] as List<dynamic>?)
+              ?.whereType<Map<String, dynamic>>()
+              .map(SongVersion.fromJson)
+              .toList() ??
+          const [],
+      currentVersionId: json['currentVersionId'] as String?,
+      lockedLines: (json['lockedLines'] as List<dynamic>?)
+              ?.whereType<Map<String, dynamic>>()
+              .map(LockedLine.fromJson)
+              .toList() ??
+          const [],
+      takes: (json['takes'] as List<dynamic>?)
+              ?.whereType<Map>()
+              .map((e) => SunoTake.fromJson(Map<String, dynamic>.from(e)))
+              .toList() ??
+          const [],
     );
   }
 }

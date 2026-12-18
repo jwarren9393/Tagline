@@ -1,26 +1,33 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
-
-import 'dart:convert';
 
 import '../models/generation_result.dart';
 import '../models/generation_session.dart';
 import '../models/inspiration_dna.dart';
 import '../models/lyric_rescue_input.dart';
 import '../models/song_idea.dart';
+import '../models/songwriting_draft.dart';
+import '../models/suno_take.dart';
+import '../models/vibe_profile.dart';
 import '../prompts/system_prompts.dart';
 import '../services/export_service.dart';
 import '../services/history_store.dart';
 import '../services/inspiration_dna_service.dart';
+import '../services/line_lock_service.dart';
 import '../services/llm_judge.dart';
 import '../services/lyric_pipeline.dart';
 import '../services/nanogpt_client.dart';
 import '../services/prompt_eval.dart';
 import '../services/secure_settings.dart';
+import '../services/songwriting_draft_store.dart';
+import '../services/vibe_vault_store.dart';
 import 'settings_provider.dart';
 
-enum AppView { idea, rescue, generating, results }
+enum AppView { idea, rescue, songwriting, generating, results }
 
 class ChatTurn {
   const ChatTurn({required this.role, required this.text});
@@ -32,10 +39,15 @@ class GenerationProvider extends ChangeNotifier {
   GenerationProvider(
     SecureSettings settings, {
     HistoryStore? historyStore,
+    VibeVaultStore? vibeVaultStore,
+    SongwritingDraftStore? songwritingDraftStore,
     PromptEval? promptEval,
     ExportService? exportService,
-  })  : _client = NanoGptClient(settings: settings),
+    NanoGptClient? client,
+  })  : _client = client ?? NanoGptClient(settings: settings),
         _history = historyStore ?? HistoryStore(),
+        _vibeVault = vibeVaultStore ?? VibeVaultStore(),
+        _draftStore = songwritingDraftStore ?? SongwritingDraftStore(),
         _eval = promptEval ?? const PromptEval(),
         _export = exportService ?? const ExportService() {
     _pipeline = LyricPipeline(_client);
@@ -46,6 +58,8 @@ class GenerationProvider extends ChangeNotifier {
   late final LyricPipeline _pipeline;
   late final LlmJudge _judge;
   final HistoryStore _history;
+  final VibeVaultStore _vibeVault;
+  final SongwritingDraftStore _draftStore;
   final PromptEval _eval;
   final ExportService _export;
   final _uuid = const Uuid();
@@ -63,6 +77,7 @@ class GenerationProvider extends ChangeNotifier {
   SongIdea get idea => switch (view) {
         AppView.idea => _newIdea,
         AppView.rescue => _rescueIdea,
+        AppView.songwriting => _newIdea,
         AppView.results => _sessionIdea,
         AppView.generating => _generatingReturnView == AppView.results
             ? _sessionIdea
@@ -85,6 +100,27 @@ class GenerationProvider extends ChangeNotifier {
   List<ChatTurn> chat = [];
   String? selectedSectionTag;
 
+  PipelineCancellationToken? _cancelToken;
+  Map<String, String> _checkpointArtifacts = {};
+  bool _checkpointCreateNewSession = true;
+  bool _checkpointIsRescue = false;
+
+  PipelinePass? get stoppedOrFailedPass {
+    for (final p in passes) {
+      if (p.status == PassStatus.failed || p.status == PassStatus.cancelled) {
+        return p;
+      }
+    }
+    return null;
+  }
+
+  void _clearCheckpoint() {
+    _cancelToken = null;
+    _checkpointArtifacts = {};
+    _checkpointCreateNewSession = true;
+    _checkpointIsRescue = false;
+  }
+
   String? currentSessionId;
   List<GenerationSession> history = [];
   bool historyLoaded = false;
@@ -92,6 +128,50 @@ class GenerationProvider extends ChangeNotifier {
   String sunoFeedback = '';
   String llmJudgeNotes = '';
   AbComparison? abComparison;
+
+  /// In-song version snapshots (capped at 20, preserving initial + latest).
+  List<SongVersion> versions = [];
+  String? currentVersionId;
+
+  /// Lines locked by the user so rewrites/rescues preserve them verbatim.
+  List<LockedLine> lockedLines = [];
+
+  /// Suno links/takes logged against the active session.
+  List<SunoTake> sunoTakes = [];
+
+  /// Saved sound profiles & Inspiration DNA blueprints.
+  List<VibeProfile> vibeVault = [];
+  bool vibeVaultLoaded = false;
+  String vibeVaultQuery = '';
+
+  /// Songwriting Tab drafts (stored separately from History).
+  List<SongwritingDraft> songwritingDrafts = [];
+  String? activeDraftId;
+  bool songwritingDraftsLoaded = false;
+  Timer? _draftSaveTimer;
+  int draftEditToken = 0;
+
+  SongwritingDraft? get activeDraft {
+    if (songwritingDrafts.isEmpty) return null;
+    if (activeDraftId != null) {
+      for (final d in songwritingDrafts) {
+        if (d.id == activeDraftId) return d;
+      }
+    }
+    return songwritingDrafts.first;
+  }
+
+  Timer? _editSnapshotTimer;
+  static const int _maxSongVersions = 20;
+
+  int get currentVersionIndex => currentVersionId == null
+      ? -1
+      : versions.indexWhere((v) => v.id == currentVersionId);
+
+  bool get canUndo => currentVersionIndex > 0;
+
+  bool get canRedo =>
+      currentVersionIndex >= 0 && currentVersionIndex < versions.length - 1;
 
   /// Bumped when idea is loaded into the intake form so controllers resync.
   int ideaEditToken = 0;
@@ -136,6 +216,148 @@ class GenerationProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  List<VibeProfile> get filteredVibeVault {
+    final q = vibeVaultQuery.trim().toLowerCase();
+    if (q.isEmpty) return vibeVault;
+    return vibeVault.where((v) {
+      final hay = [
+        v.name,
+        v.stylePrompt,
+        v.excludeStyles,
+        v.genreId ?? '',
+        v.dnaSummary ?? '',
+        v.dnaSourceLabel ?? '',
+        v.bpmHint ?? '',
+        ...v.moods,
+      ].join(' ').toLowerCase();
+      return hay.contains(q);
+    }).toList();
+  }
+
+  Future<void> loadVibeVault() async {
+    vibeVault = await _vibeVault.loadAll();
+    vibeVaultLoaded = true;
+    notifyListeners();
+  }
+
+  void setVibeVaultQuery(String value) {
+    vibeVaultQuery = value;
+    notifyListeners();
+  }
+
+  Future<VibeProfile> saveVibeProfile({
+    required String name,
+    required String stylePrompt,
+    String excludeStyles = '',
+    String? genreId,
+    List<String> moods = const [],
+    String? dnaSummary,
+    String? dnaSourceLabel,
+    String? bpmHint,
+    bool pinned = false,
+    String? existingId,
+  }) async {
+    final now = DateTime.now().toUtc();
+    VibeProfile? prior;
+    if (existingId != null) {
+      for (final v in vibeVault) {
+        if (v.id == existingId) {
+          prior = v;
+          break;
+        }
+      }
+    }
+    final profile = VibeProfile(
+      id: existingId ?? _uuid.v4(),
+      name: name.trim().isEmpty ? 'Untitled Vibe' : name.trim(),
+      createdAt: prior?.createdAt ?? now,
+      updatedAt: now,
+      pinned: prior?.pinned ?? pinned,
+      stylePrompt: stylePrompt.trim(),
+      excludeStyles: excludeStyles.trim(),
+      genreId: genreId,
+      moods: List<String>.from(moods),
+      dnaSummary: dnaSummary?.trim().isEmpty == true ? null : dnaSummary?.trim(),
+      dnaSourceLabel:
+          dnaSourceLabel?.trim().isEmpty == true ? null : dnaSourceLabel?.trim(),
+      bpmHint: bpmHint?.trim().isEmpty == true ? null : bpmHint?.trim(),
+    );
+    vibeVault = await _vibeVault.upsert(profile);
+    vibeVaultLoaded = true;
+    notifyListeners();
+    return profile;
+  }
+
+  Future<VibeProfile?> saveCurrentResultToVibeVault({
+    required String name,
+    bool pinned = false,
+  }) async {
+    if (result == null) return null;
+    final dna = idea.inspirationDna;
+    String? sourceLabel;
+    if (idea.inspirationArtist.trim().isNotEmpty ||
+        idea.inspirationSong.trim().isNotEmpty) {
+      final parts = [
+        if (idea.inspirationArtist.trim().isNotEmpty)
+          idea.inspirationArtist.trim(),
+        if (idea.inspirationSong.trim().isNotEmpty) idea.inspirationSong.trim(),
+      ];
+      sourceLabel = parts.join(' — ');
+    } else if (dna != null && dna.geniusTitle.trim().isNotEmpty) {
+      sourceLabel = dna.geniusTitle.trim();
+    }
+    final bpm = dna?.audioProfile?.hasBpm == true
+        ? '${dna!.audioProfile!.bpmLabel} BPM'
+        : null;
+    return saveVibeProfile(
+      name: name,
+      stylePrompt: result!.stylePrompt,
+      excludeStyles: result!.excludeStyles,
+      genreId: idea.genreId,
+      moods: idea.moods,
+      dnaSummary: dna?.summary,
+      dnaSourceLabel: sourceLabel,
+      bpmHint: bpm,
+      pinned: pinned,
+    );
+  }
+
+  Future<void> toggleVibePin(VibeProfile profile) async {
+    final updated = profile.copyWith(
+      pinned: !profile.pinned,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    vibeVault = await _vibeVault.upsert(updated);
+    notifyListeners();
+  }
+
+  Future<void> deleteVibeProfile(String id) async {
+    vibeVault = await _vibeVault.delete(id);
+    notifyListeners();
+  }
+
+  void applyVibeToNewSong(VibeProfile profile) {
+    _newIdea = profile.applyToIdea(_newIdea.copyWith(mode: 'generate'));
+    view = AppView.idea;
+    ideaEditToken++;
+    notifyListeners();
+  }
+
+  void applyVibeToRescue(VibeProfile profile) {
+    _rescueIdea = profile.applyToIdea(_rescueIdea.copyWith(mode: 'rescue'));
+    view = AppView.rescue;
+    ideaEditToken++;
+    notifyListeners();
+  }
+
+  void applyVibeToActiveIntake(VibeProfile profile) {
+    if (view == AppView.rescue) {
+      applyVibeToRescue(profile);
+    } else {
+      applyVibeToNewSong(profile);
+    }
+  }
+
   void setHistoryQuery(String value) {
     historyQuery = value;
     notifyListeners();
@@ -152,6 +374,8 @@ class GenerationProvider extends ChangeNotifier {
         _newIdea = next.copyWith(mode: 'generate');
       case AppView.rescue:
         _rescueIdea = next.copyWith(mode: 'rescue');
+      case AppView.songwriting:
+        _newIdea = next.copyWith(mode: 'generate');
       case AppView.results:
         _sessionIdea = next;
       case AppView.generating:
@@ -216,6 +440,7 @@ class GenerationProvider extends ChangeNotifier {
   }
 
   void showGenerateMode() {
+    _clearCheckpoint();
     error = null;
     view = AppView.idea;
     ideaEditToken++;
@@ -223,6 +448,7 @@ class GenerationProvider extends ChangeNotifier {
   }
 
   void showRescueMode() {
+    _clearCheckpoint();
     error = null;
     view = AppView.rescue;
     ideaEditToken++;
@@ -230,13 +456,220 @@ class GenerationProvider extends ChangeNotifier {
   }
 
   void showSessionMode() {
+    _clearCheckpoint();
     error = null;
     view = AppView.results;
     ideaEditToken++;
     notifyListeners();
   }
 
+  Future<void> showSongwritingMode() async {
+    _clearCheckpoint();
+    error = null;
+    if (!songwritingDraftsLoaded) {
+      await loadSongwritingDrafts();
+    }
+    if (songwritingDrafts.isEmpty) {
+      await createSongwritingDraft();
+    }
+    view = AppView.songwriting;
+    draftEditToken++;
+    notifyListeners();
+  }
+
+  Future<void> loadSongwritingDrafts() async {
+    songwritingDrafts = await _draftStore.loadAll();
+    if (songwritingDrafts.isNotEmpty &&
+        (activeDraftId == null ||
+            !songwritingDrafts.any((d) => d.id == activeDraftId))) {
+      activeDraftId = songwritingDrafts.first.id;
+    }
+    songwritingDraftsLoaded = true;
+    notifyListeners();
+  }
+
+  Future<SongwritingDraft> createSongwritingDraft({
+    String title = '',
+    int bpm = 120,
+    int beatsPerBar = 4,
+  }) async {
+    final now = DateTime.now();
+    final draft = SongwritingDraft(
+      id: _uuid.v4(),
+      title: title,
+      bpm: bpm,
+      beatsPerBar: beatsPerBar,
+      createdAt: now,
+      updatedAt: now,
+    );
+    songwritingDrafts = await _draftStore.upsert(draft);
+    activeDraftId = draft.id;
+    songwritingDraftsLoaded = true;
+    draftEditToken++;
+    notifyListeners();
+    return draft;
+  }
+
+  void selectSongwritingDraft(String id) {
+    if (!songwritingDrafts.any((d) => d.id == id)) return;
+    _flushDraftSave();
+    activeDraftId = id;
+    draftEditToken++;
+    notifyListeners();
+  }
+
+  void updateActiveDraft({
+    String? title,
+    String? lyrics,
+    int? bpm,
+    int? beatsPerBar,
+    String? boneyardNotes,
+    List<String>? voiceMemoPaths,
+    String? targetGenreOrMood,
+    bool immediateSave = false,
+  }) {
+    final current = activeDraft;
+    if (current == null) return;
+    final updated = current.copyWith(
+      title: title,
+      lyrics: lyrics,
+      bpm: bpm,
+      beatsPerBar: beatsPerBar,
+      boneyardNotes: boneyardNotes,
+      voiceMemoPaths: voiceMemoPaths,
+      targetGenreOrMood: targetGenreOrMood,
+      updatedAt: DateTime.now(),
+    );
+    final idx = songwritingDrafts.indexWhere((d) => d.id == current.id);
+    if (idx >= 0) {
+      songwritingDrafts = List<SongwritingDraft>.from(songwritingDrafts)
+        ..[idx] = updated;
+    }
+    notifyListeners();
+    if (immediateSave) {
+      _draftSaveTimer?.cancel();
+      _persistDraft(updated);
+    } else {
+      _draftSaveTimer?.cancel();
+      _draftSaveTimer = Timer(const Duration(milliseconds: 450), () {
+        _persistDraft(updated);
+      });
+    }
+  }
+
+  bool _disposed = false;
+
+  Future<void> _persistDraft(SongwritingDraft draft) async {
+    songwritingDrafts = await _draftStore.upsert(draft);
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
+  void _flushDraftSave() {
+    if (_draftSaveTimer?.isActive ?? false) {
+      _draftSaveTimer?.cancel();
+      final current = activeDraft;
+      if (current != null) {
+        _persistDraft(current);
+      }
+    }
+  }
+
+  Future<void> renameSongwritingDraft(String id, String title) async {
+    final idx = songwritingDrafts.indexWhere((d) => d.id == id);
+    if (idx < 0) return;
+    final updated = songwritingDrafts[idx].copyWith(
+      title: title.trim(),
+      updatedAt: DateTime.now(),
+    );
+    songwritingDrafts = await _draftStore.upsert(updated);
+    draftEditToken++;
+    notifyListeners();
+  }
+
+  Future<void> deleteSongwritingDraft(String id) async {
+    _draftSaveTimer?.cancel();
+    songwritingDrafts = await _draftStore.delete(id);
+    if (songwritingDrafts.isEmpty) {
+      await createSongwritingDraft();
+      return;
+    }
+    if (activeDraftId == id) {
+      activeDraftId = songwritingDrafts.first.id;
+      draftEditToken++;
+    }
+    notifyListeners();
+  }
+
+  void sendDraftToRescue(SongwritingDraft draft) {
+    _flushDraftSave();
+    _clearCheckpoint();
+    error = null;
+    final notes = draft.targetGenreOrMood.trim().isNotEmpty
+        ? 'Target vibe: ${draft.targetGenreOrMood.trim()}'
+        : '';
+    _rescueIdea = SongIdea(
+      rawIdea: '',
+      mode: 'rescue',
+      targetBpm: draft.bpm,
+      rescue: LyricRescueInput(
+        title: draft.title.trim(),
+        lyrics: draft.lyrics.trim(),
+        creatorNotes: notes,
+        targetBpm: draft.bpm,
+      ),
+    );
+    view = AppView.rescue;
+    ideaEditToken++;
+    notifyListeners();
+  }
+
+  void sendDraftToNewSong(SongwritingDraft draft) {
+    _flushDraftSave();
+    _clearCheckpoint();
+    error = null;
+    final lyrics = draft.lyrics.trim();
+    final boneyard = draft.boneyardNotes.trim();
+    final buf = StringBuffer();
+    if (lyrics.isNotEmpty) {
+      buf.writeln('Build/expand around these draft lyrics:');
+      buf.writeln(lyrics);
+    }
+    if (boneyard.isNotEmpty) {
+      if (buf.isNotEmpty) buf.writeln();
+      buf.writeln('Extra notes / boneyard lines:');
+      buf.writeln(boneyard);
+    }
+    _newIdea = SongIdea(
+      rawIdea: buf.toString().trim(),
+      titleHint: draft.title.trim(),
+      referenceVibes: draft.targetGenreOrMood.trim(),
+      targetBpm: draft.bpm,
+    );
+    view = AppView.idea;
+    ideaEditToken++;
+    notifyListeners();
+  }
+
+  void clearNewTargetBpm() {
+    _newIdea = _newIdea.copyWith(clearTargetBpm: true);
+    ideaEditToken++;
+    notifyListeners();
+  }
+
+  void clearRescueTargetBpm() {
+    final current = _rescueIdea.rescue ?? const LyricRescueInput();
+    _rescueIdea = _rescueIdea.copyWith(
+      clearTargetBpm: true,
+      rescue: current.copyWith(clearTargetBpm: true),
+    );
+    ideaEditToken++;
+    notifyListeners();
+  }
+
   void clearNewIdea() {
+    _clearCheckpoint();
     error = null;
     _newIdea = const SongIdea(rawIdea: '');
     ideaEditToken++;
@@ -244,6 +677,7 @@ class GenerationProvider extends ChangeNotifier {
   }
 
   void clearRescueIdea() {
+    _clearCheckpoint();
     error = null;
     _rescueIdea = const SongIdea(
       rawIdea: '',
@@ -254,10 +688,58 @@ class GenerationProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> generate({bool createNewSession = true}) async {
-    final sourceIdea = createNewSession ? _newIdea : _sessionIdea;
+  void cancelGeneration() {
+    _cancelToken?.cancel();
+  }
+
+  Future<void> retryFromFailedPass() async {
+    if (busy) return;
+    final failed = stoppedOrFailedPass;
+    if (failed == null) return;
+    if (_checkpointIsRescue) {
+      await rescueLyrics(
+        createNewSession: _checkpointCreateNewSession,
+        resumeFromPassId: failed.id,
+      );
+    } else {
+      await generate(
+        createNewSession: _checkpointCreateNewSession,
+        resumeFromPassId: failed.id,
+      );
+    }
+  }
+
+  Future<void> restartGeneration() async {
+    if (busy) return;
+    final createNew = _checkpointCreateNewSession;
+    final isRescue = _checkpointIsRescue;
+    _clearCheckpoint();
+    if (isRescue) {
+      await rescueLyrics(createNewSession: createNew);
+    } else {
+      await generate(createNewSession: createNew);
+    }
+  }
+
+  void backToEditorFromGenerating() {
+    _cancelToken?.cancel();
+    _clearCheckpoint();
+    error = null;
+    view = _generatingReturnView;
+    notifyListeners();
+  }
+
+  Future<void> generate({
+    bool createNewSession = true,
+    String? resumeFromPassId,
+  }) async {
+    final sourceIdea =
+        resumeFromPassId != null ? _sessionIdea : (createNewSession ? _newIdea : _sessionIdea);
     if (sourceIdea.isRescue) {
-      await rescueLyrics(createNewSession: createNewSession);
+      await rescueLyrics(
+        createNewSession: createNewSession,
+        resumeFromPassId: resumeFromPassId,
+      );
       return;
     }
     if (!sourceIdea.isValid) {
@@ -268,29 +750,53 @@ class GenerationProvider extends ChangeNotifier {
     final returnView = createNewSession ? AppView.idea : AppView.results;
     _generatingReturnView = returnView;
     _sessionIdea = sourceIdea;
+    _checkpointCreateNewSession = createNewSession;
+    _checkpointIsRescue = false;
+
+    final token = PipelineCancellationToken();
+    _cancelToken = token;
     busy = true;
     error = null;
-    result = null;
-    feedback = null;
-    evalSummary = null;
-    llmJudgeNotes = '';
-    abComparison = null;
-    chat = [];
-    if (createNewSession) {
-      currentSessionId = null;
-      sessionTags = [];
-      // keep sunoFeedback only if regenerating same session — cleared for new
-      sunoFeedback = '';
+
+    if (resumeFromPassId == null) {
+      _editSnapshotTimer?.cancel();
+      _checkpointArtifacts = {};
+      if (createNewSession) {
+        result = null;
+        feedback = null;
+        evalSummary = null;
+        llmJudgeNotes = '';
+        abComparison = null;
+        chat = [];
+        currentSessionId = null;
+        sessionTags = [];
+        sunoFeedback = '';
+        versions = [];
+        currentVersionId = null;
+        lockedLines = [];
+        sunoTakes = [];
+      } else {
+        _flushPendingEditSnapshot();
+        _ensureInitialVersionSnapshot();
+      }
+      passes = LyricPipeline.initialPasses(
+        withInspiration: sourceIdea.hasInspirationSource,
+      );
     }
-    passes = LyricPipeline.initialPasses(
-      withInspiration: sourceIdea.hasInspirationSource,
-    );
     view = AppView.generating;
     notifyListeners();
 
     try {
       final out = await _pipeline.generate(
         idea: sourceIdea,
+        resumeFromPassId: resumeFromPassId,
+        existingArtifacts:
+            resumeFromPassId != null ? _checkpointArtifacts : null,
+        cancelToken: token,
+        lockedLines: createNewSession ? const [] : lockedLines,
+        onArtifacts: (artifacts) {
+          _checkpointArtifacts = Map<String, String>.from(artifacts);
+        },
         onProgress: (p) {
           passes = p;
           _notifyStreamThrottled();
@@ -313,9 +819,14 @@ class GenerationProvider extends ChangeNotifier {
       if (createNewSession) {
         _newIdea = const SongIdea(rawIdea: '');
       }
+      _clearCheckpoint();
       result = out;
       feedback = _pipeline.feedbackFor(out.lyrics);
       evalSummary = _eval.evaluateResult(out);
+      _recordVersion(
+        createNewSession ? 'Initial draft' : 'Regenerated',
+        resetHistory: createNewSession,
+      );
       view = AppView.results;
       ideaEditToken++;
       chat = [
@@ -329,10 +840,16 @@ class GenerationProvider extends ChangeNotifier {
         ),
       ];
       await _persistCurrent(createIfNeeded: true);
+    } on PipelineCancelledException {
+      error = null;
+      view = AppView.generating;
     } catch (e) {
       error = e.toString();
-      view = returnView;
+      view = AppView.generating;
     } finally {
+      if (identical(_cancelToken, token)) {
+        _cancelToken = null;
+      }
       busy = false;
       notifyListeners();
     }
@@ -342,8 +859,12 @@ class GenerationProvider extends ChangeNotifier {
   Future<void> regenerateFromPrompt() => generate(createNewSession: false);
 
   /// Remaster pasted Suno lyrics with Tagline craft (diagnose → rewrite → polish).
-  Future<void> rescueLyrics({bool createNewSession = true}) async {
-    final sourceIdea = createNewSession ? _rescueIdea : _sessionIdea;
+  Future<void> rescueLyrics({
+    bool createNewSession = true,
+    String? resumeFromPassId,
+  }) async {
+    final sourceIdea =
+        resumeFromPassId != null ? _sessionIdea : (createNewSession ? _rescueIdea : _sessionIdea);
     final rescue = sourceIdea.rescue;
     if (rescue == null || !rescue.isValid) {
       error = 'Paste the original lyrics (at least a short verse/chorus block).';
@@ -353,28 +874,54 @@ class GenerationProvider extends ChangeNotifier {
     final returnView = createNewSession ? AppView.rescue : AppView.results;
     _generatingReturnView = returnView;
     _sessionIdea = sourceIdea.copyWith(mode: 'rescue', rescue: rescue);
+    _checkpointCreateNewSession = createNewSession;
+    _checkpointIsRescue = true;
+
+    final token = PipelineCancellationToken();
+    _cancelToken = token;
     busy = true;
     error = null;
-    result = null;
-    feedback = null;
-    evalSummary = null;
-    llmJudgeNotes = '';
-    abComparison = null;
-    chat = [];
-    if (createNewSession) {
-      currentSessionId = null;
-      sessionTags = ['rescue'];
-      sunoFeedback = '';
-    } else if (!sessionTags.contains('rescue')) {
-      sessionTags = [...sessionTags, 'rescue'];
+
+    if (resumeFromPassId == null) {
+      _editSnapshotTimer?.cancel();
+      _checkpointArtifacts = {};
+      if (createNewSession) {
+        result = null;
+        feedback = null;
+        evalSummary = null;
+        llmJudgeNotes = '';
+        abComparison = null;
+        chat = [];
+        currentSessionId = null;
+        sessionTags = ['rescue'];
+        sunoFeedback = '';
+        versions = [];
+        currentVersionId = null;
+        lockedLines = [];
+        sunoTakes = [];
+      } else {
+        _flushPendingEditSnapshot();
+        _ensureInitialVersionSnapshot();
+        if (!sessionTags.contains('rescue')) {
+          sessionTags = [...sessionTags, 'rescue'];
+        }
+      }
+      passes = LyricPipeline.initialRescuePasses();
     }
-    passes = LyricPipeline.initialRescuePasses();
     view = AppView.generating;
     notifyListeners();
 
     try {
       final out = await _pipeline.rescue(
         input: rescue,
+        resumeFromPassId: resumeFromPassId,
+        existingArtifacts:
+            resumeFromPassId != null ? _checkpointArtifacts : null,
+        cancelToken: token,
+        lockedLines: createNewSession ? const [] : lockedLines,
+        onArtifacts: (artifacts) {
+          _checkpointArtifacts = Map<String, String>.from(artifacts);
+        },
         onProgress: (p) {
           passes = p;
           _notifyStreamThrottled();
@@ -388,9 +935,14 @@ class GenerationProvider extends ChangeNotifier {
           rescue: LyricRescueInput(),
         );
       }
+      _clearCheckpoint();
       result = out;
       feedback = _pipeline.feedbackFor(out.lyrics);
       evalSummary = _eval.evaluateResult(out);
+      _recordVersion(
+        createNewSession ? 'Initial rescue' : 'Rescue remaster',
+        resetHistory: createNewSession,
+      );
       view = AppView.results;
       ideaEditToken++;
       chat = [
@@ -404,10 +956,16 @@ class GenerationProvider extends ChangeNotifier {
         ),
       ];
       await _persistCurrent(createIfNeeded: true);
+    } on PipelineCancelledException {
+      error = null;
+      view = AppView.generating;
     } catch (e) {
       error = e.toString();
-      view = returnView;
+      view = AppView.generating;
     } finally {
+      if (identical(_cancelToken, token)) {
+        _cancelToken = null;
+      }
       busy = false;
       notifyListeners();
     }
@@ -428,6 +986,8 @@ class GenerationProvider extends ChangeNotifier {
     }
 
     _generatingReturnView = AppView.results;
+    _flushPendingEditSnapshot();
+    _ensureInitialVersionSnapshot();
     busy = true;
     error = null;
     view = AppView.generating;
@@ -510,6 +1070,7 @@ class GenerationProvider extends ChangeNotifier {
       );
       evalSummary = winnerEval;
       feedback = _pipeline.feedbackFor(winner.lyrics);
+      _recordVersion('A/B (${abComparison!.winner})');
       view = AppView.results;
       chat = [
         ...chat,
@@ -557,12 +1118,17 @@ class GenerationProvider extends ChangeNotifier {
 
   Future<void> makeMoreSpecific() async {
     if (result == null || busy) return;
+    _flushPendingEditSnapshot();
+    _ensureInitialVersionSnapshot();
     busy = true;
     error = null;
     notifyListeners();
     try {
+      final fbContext = _buildRefineFeedbackBlock();
       final lyrics = await _pipeline.makeMoreSpecific(
         result!.lyrics,
+        lockedLines: lockedLines,
+        feedbackContext: fbContext.isEmpty ? null : fbContext,
         onToken: (acc) {
           result = result!.copyWith(lyrics: acc);
           _notifyStreamThrottled();
@@ -571,6 +1137,7 @@ class GenerationProvider extends ChangeNotifier {
       result = result!.copyWith(lyrics: lyrics);
       feedback = _pipeline.feedbackFor(lyrics);
       evalSummary = _eval.evaluateResult(result!);
+      _recordVersion('More specific');
       chat = [
         ...chat,
         ChatTurn(
@@ -595,6 +1162,8 @@ class GenerationProvider extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    _flushPendingEditSnapshot();
+    _ensureInitialVersionSnapshot();
     busy = true;
     error = null;
     notifyListeners();
@@ -602,6 +1171,7 @@ class GenerationProvider extends ChangeNotifier {
       final lyrics = await _pipeline.regenerateSection(
         lyrics: result!.lyrics,
         sectionTag: tag,
+        lockedLines: lockedLines,
         onToken: (acc) {
           result = result!.copyWith(lyrics: acc);
           _notifyStreamThrottled();
@@ -610,6 +1180,7 @@ class GenerationProvider extends ChangeNotifier {
       result = result!.copyWith(lyrics: lyrics);
       feedback = _pipeline.feedbackFor(lyrics);
       evalSummary = _eval.evaluateResult(result!);
+      _recordVersion('Regen $tag');
       chat = [
         ...chat,
         ChatTurn(
@@ -628,26 +1199,287 @@ class GenerationProvider extends ChangeNotifier {
 
   void setLyricsLocally(String lyrics) {
     if (result == null) return;
+    _ensureInitialVersionSnapshot();
     result = result!.copyWith(lyrics: lyrics);
     feedback = _pipeline.feedbackFor(lyrics);
+    _scheduleEditSnapshot();
     notifyListeners();
   }
 
   void setStyleLocally(String style) {
     if (result == null) return;
+    _ensureInitialVersionSnapshot();
     result = result!.copyWith(stylePrompt: style);
+    _scheduleEditSnapshot();
     notifyListeners();
   }
 
   void setExcludeLocally(String exclude) {
     if (result == null) return;
+    _ensureInitialVersionSnapshot();
     result = result!.copyWith(excludeStyles: exclude);
+    _scheduleEditSnapshot();
     notifyListeners();
+  }
+
+  void setTitleLocally(String title) {
+    if (result == null) return;
+    _ensureInitialVersionSnapshot();
+    result = result!.copyWith(title: title);
+    _scheduleEditSnapshot();
+    notifyListeners();
+  }
+
+  void _ensureInitialVersionSnapshot() {
+    if (result == null || versions.isNotEmpty) return;
+    final v = SongVersion(
+      id: _uuid.v4(),
+      createdAt: DateTime.now().toUtc(),
+      label: idea.isRescue ? 'Initial rescue' : 'Initial draft',
+      lyrics: result!.lyrics,
+      stylePrompt: result!.stylePrompt,
+      excludeStyles: result!.excludeStyles,
+      title: result!.title,
+    );
+    versions = [v];
+    currentVersionId = v.id;
+  }
+
+  void _recordVersion(String label, {bool resetHistory = false}) {
+    if (result == null) return;
+    final now = DateTime.now().toUtc();
+    final snap = SongVersion(
+      id: _uuid.v4(),
+      createdAt: now,
+      label: label,
+      lyrics: result!.lyrics,
+      stylePrompt: result!.stylePrompt,
+      excludeStyles: result!.excludeStyles,
+      title: result!.title,
+    );
+    if (resetHistory || versions.isEmpty) {
+      versions = [snap];
+      currentVersionId = snap.id;
+      return;
+    }
+    if (versions.last.matchesResult(result!)) {
+      currentVersionId = versions.last.id;
+      return;
+    }
+    var next = [...versions, snap];
+    if (next.length > _maxSongVersions) {
+      // Keep the initial draft/rescue plus the most recent 19 snapshots.
+      next = [next.first, ...next.sublist(next.length - (_maxSongVersions - 1))];
+    }
+    versions = next;
+    currentVersionId = snap.id;
+  }
+
+  void _scheduleEditSnapshot() {
+    _editSnapshotTimer?.cancel();
+    _editSnapshotTimer = Timer(const Duration(milliseconds: 1200), () {
+      _flushPendingEditSnapshot();
+      notifyListeners();
+    });
+  }
+
+  void _flushPendingEditSnapshot() {
+    _editSnapshotTimer?.cancel();
+    _editSnapshotTimer = null;
+    if (result == null) return;
+    final idx = currentVersionIndex;
+    final active = idx >= 0 ? versions[idx] : null;
+    if (active != null && active.matchesResult(result!)) return;
+    _recordVersion('Manual edit');
+  }
+
+  void undoVersion() {
+    if (!canUndo) return;
+    restoreVersion(versions[currentVersionIndex - 1].id);
+  }
+
+  void redoVersion() {
+    if (!canRedo) return;
+    restoreVersion(versions[currentVersionIndex + 1].id);
+  }
+
+  void restoreVersion(String versionId) {
+    if (result == null || busy) return;
+    _editSnapshotTimer?.cancel();
+    final idx = versions.indexWhere((v) => v.id == versionId);
+    if (idx < 0) return;
+    final target = versions[idx];
+    currentVersionId = target.id;
+    result = result!.copyWith(
+      lyrics: target.lyrics,
+      stylePrompt: target.stylePrompt,
+      excludeStyles: target.excludeStyles,
+      title: target.title,
+    );
+    feedback = _pipeline.feedbackFor(target.lyrics);
+    evalSummary = _eval.evaluateResult(result!);
+    ideaEditToken++;
+    notifyListeners();
+    _persistCurrent();
+  }
+
+  bool isLineLocked({
+    required String sectionTag,
+    required String text,
+  }) {
+    final normText = text.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    if (normText.isEmpty) return false;
+    final normSec = sectionTag.trim().toLowerCase();
+    return lockedLines.any(
+      (l) =>
+          l.normalizedText == normText &&
+          (l.normalizedSection.isEmpty || l.normalizedSection == normSec),
+    );
+  }
+
+  void toggleLineLock({
+    required int lineIndex,
+    required String sectionTag,
+    required int sectionLineIndex,
+    required String text,
+  }) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty || LineLockService.tagRe.hasMatch(trimmed)) return;
+    final normText = trimmed.toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    final normSec = sectionTag.trim().toLowerCase();
+    final existingIdx = lockedLines.indexWhere(
+      (l) =>
+          l.normalizedText == normText &&
+          (l.normalizedSection.isEmpty || l.normalizedSection == normSec),
+    );
+    if (existingIdx >= 0) {
+      lockedLines = List<LockedLine>.from(lockedLines)..removeAt(existingIdx);
+    } else {
+      lockedLines = [
+        ...lockedLines,
+        LockedLine(
+          text: trimmed,
+          sectionTag: sectionTag.trim(),
+          lineIndex: lineIndex,
+          sectionLineIndex: sectionLineIndex,
+        ),
+      ];
+    }
+    notifyListeners();
+    if (result != null) {
+      _persistCurrent();
+    }
+  }
+
+  void clearLockedLines() {
+    if (lockedLines.isEmpty) return;
+    lockedLines = [];
+    notifyListeners();
+    if (result != null) {
+      _persistCurrent();
+    }
   }
 
   void setSunoFeedback(String value) {
     sunoFeedback = value;
     notifyListeners();
+  }
+
+  Future<SunoTake> addSunoTake({
+    required String urlOrLabel,
+    SunoTakeStatus status = SunoTakeStatus.needsWork,
+    List<String> issueTags = const [],
+    String notes = '',
+  }) async {
+    final cleanLabel = urlOrLabel.trim().isEmpty
+        ? 'Take ${sunoTakes.length + 1}'
+        : urlOrLabel.trim();
+    final take = SunoTake(
+      id: _uuid.v4(),
+      urlOrLabel: cleanLabel,
+      createdAt: DateTime.now().toUtc(),
+      status: status,
+      issueTags: issueTags
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList(),
+      notes: notes.trim(),
+    );
+    sunoTakes = [take, ...sunoTakes];
+    notifyListeners();
+    if (result != null) {
+      await _persistCurrent(createIfNeeded: true);
+    }
+    return take;
+  }
+
+  Future<void> updateSunoTake(SunoTake updated) async {
+    final idx = sunoTakes.indexWhere((t) => t.id == updated.id);
+    if (idx < 0) return;
+    final next = List<SunoTake>.from(sunoTakes);
+    next[idx] = updated;
+    sunoTakes = next;
+    notifyListeners();
+    if (result != null) {
+      await _persistCurrent(createIfNeeded: true);
+    }
+  }
+
+  Future<void> removeSunoTake(String takeId) async {
+    sunoTakes = sunoTakes.where((t) => t.id != takeId).toList();
+    notifyListeners();
+    if (result != null) {
+      await _persistCurrent(createIfNeeded: true);
+    }
+  }
+
+  String buildTakesFeedbackContext() {
+    if (sunoTakes.isEmpty) return '';
+    final active = sunoTakes
+        .where((t) => t.status == SunoTakeStatus.needsWork)
+        .toList();
+    final list = active.isNotEmpty ? active : sunoTakes;
+    final withDetails = list
+        .where((t) => t.issueTags.isNotEmpty || t.notes.trim().isNotEmpty)
+        .toList();
+    if (withDetails.isEmpty) return '';
+    final buf = StringBuffer('SUNO TAKES & ISSUES:');
+    for (final take in withDetails.take(6)) {
+      buf.write('\n${take.toRefineContextLine()}');
+    }
+    return buf.toString();
+  }
+
+  String _buildRefineFeedbackBlock() {
+    final parts = <String>[
+      if (sunoFeedback.trim().isNotEmpty)
+        'SUNO FEEDBACK (user notes after generating in Suno):\n${sunoFeedback.trim()}',
+      if (buildTakesFeedbackContext().isNotEmpty) buildTakesFeedbackContext(),
+    ];
+    return parts.join('\n\n');
+  }
+
+  Future<void> sendTakeFeedbackToRefine({SunoTake? take}) async {
+    if (result == null || busy) return;
+    final buf = StringBuffer();
+    if (take != null) {
+      buf.writeln('Fix the issues from this Suno take (${take.urlOrLabel}):');
+      if (take.issueTags.isNotEmpty) {
+        buf.writeln('Issues: ${take.issueTags.join(', ')}.');
+      }
+      if (take.notes.trim().isNotEmpty) {
+        buf.writeln('Notes: ${take.notes.trim()}');
+      }
+    } else {
+      final ctx = buildTakesFeedbackContext();
+      if (ctx.isEmpty && sunoFeedback.trim().isEmpty) return;
+      buf.writeln('Please revise the lyrics/style to fix these Suno take issues:');
+      if (ctx.isNotEmpty) buf.writeln(ctx);
+      if (sunoFeedback.trim().isNotEmpty) {
+        buf.writeln('Additional notes: ${sunoFeedback.trim()}');
+      }
+    }
+    await sendChat(buf.toString().trim());
   }
 
   void setSessionTags(List<String> tags) {
@@ -665,6 +1497,7 @@ class GenerationProvider extends ChangeNotifier {
 
   Future<void> saveEdits() async {
     if (result == null) return;
+    _flushPendingEditSnapshot();
     evalSummary = _eval.evaluateResult(result!);
     await _persistCurrent(createIfNeeded: true);
     notifyListeners();
@@ -717,6 +1550,10 @@ class GenerationProvider extends ChangeNotifier {
       sunoFeedback: sunoFeedback,
       llmJudgeNotes: llmJudgeNotes,
       abComparison: abComparison,
+      versions: versions,
+      currentVersionId: currentVersionId,
+      lockedLines: lockedLines,
+      takes: sunoTakes,
     );
   }
 
@@ -765,28 +1602,35 @@ class GenerationProvider extends ChangeNotifier {
     return imported.length;
   }
 
-  /// Export all settings, model selections, favorites, API key, and sessions.
+  /// Export all settings, model selections, favorites, API key, vibes, and sessions.
   Future<ShareOutcome> exportUniversalBackup(
     SettingsProvider settingsProvider, {
     Rect? sharePositionOrigin,
   }) async {
     await loadHistory();
+    await loadVibeVault();
     final rawSettings = await settingsProvider.settings.exportRawSettings();
     final apiKey = await settingsProvider.settings.getApiKey();
     return _export.exportUniversalBackupFile(
       settings: rawSettings,
       sessions: history,
+      vibes: vibeVault,
       apiKey: apiKey,
       sharePositionOrigin: sharePositionOrigin,
     );
   }
 
-  /// Import universal backup (settings + API key + sessions) and reload state.
-  Future<({bool cancelled, int sessionCount, bool restoredSettings})>
+  /// Import universal backup (settings + API key + vibes + sessions) and reload state.
+  Future<({bool cancelled, int sessionCount, int vibeCount, bool restoredSettings})>
       importUniversalBackup(SettingsProvider settingsProvider) async {
     final data = await _export.pickAndParseUniversalBackup();
     if (data == null) {
-      return (cancelled: true, sessionCount: 0, restoredSettings: false);
+      return (
+        cancelled: true,
+        sessionCount: 0,
+        vibeCount: 0,
+        restoredSettings: false,
+      );
     }
     var restoredSettings = false;
     if (data.settings.isNotEmpty) {
@@ -803,11 +1647,18 @@ class GenerationProvider extends ChangeNotifier {
     if (data.sessions.isNotEmpty) {
       history = await _history.upsertAll(data.sessions);
       historyLoaded = true;
+    }
+    if (data.vibes.isNotEmpty) {
+      vibeVault = await _vibeVault.upsertAll(data.vibes);
+      vibeVaultLoaded = true;
+    }
+    if (data.sessions.isNotEmpty || data.vibes.isNotEmpty) {
       notifyListeners();
     }
     return (
       cancelled: false,
       sessionCount: data.sessions.length,
+      vibeCount: data.vibes.length,
       restoredSettings: restoredSettings,
     );
   }
@@ -831,8 +1682,16 @@ class GenerationProvider extends ChangeNotifier {
       context.writeln('\nSUNO FEEDBACK (user notes after generating in Suno):');
       context.writeln(sunoFeedback.trim());
     }
+    final takesBlock = buildTakesFeedbackContext();
+    if (takesBlock.isNotEmpty) {
+      context.writeln('\n$takesBlock');
+    }
     if (llmJudgeNotes.trim().isNotEmpty) {
       context.writeln('\nLLM JUDGE:\n$llmJudgeNotes');
+    }
+    final locksBlock = LineLockService.formatLocksPromptBlock(lockedLines);
+    if (locksBlock.isNotEmpty) {
+      context.writeln('\n$locksBlock');
     }
 
     try {
@@ -895,6 +1754,8 @@ class GenerationProvider extends ChangeNotifier {
   }
 
   Future<void> openSession(GenerationSession session) async {
+    _editSnapshotTimer?.cancel();
+    _clearCheckpoint();
     currentSessionId = session.id;
     _sessionIdea = session.idea;
     result = session.result;
@@ -904,6 +1765,16 @@ class GenerationProvider extends ChangeNotifier {
     sunoFeedback = session.sunoFeedback;
     llmJudgeNotes = session.llmJudgeNotes;
     abComparison = session.abComparison;
+    versions = List<SongVersion>.from(session.versions);
+    currentVersionId = session.currentVersionId;
+    if (versions.isEmpty) {
+      _ensureInitialVersionSnapshot();
+    } else if (currentVersionId == null ||
+        !versions.any((v) => v.id == currentVersionId)) {
+      currentVersionId = versions.last.id;
+    }
+    lockedLines = List<LockedLine>.from(session.lockedLines);
+    sunoTakes = List<SunoTake>.from(session.takes);
     chat = [
       ChatTurn(
         role: 'assistant',
@@ -963,6 +1834,10 @@ class GenerationProvider extends ChangeNotifier {
         sunoFeedback: sunoFeedback,
         llmJudgeNotes: llmJudgeNotes,
         abComparison: abComparison,
+        versions: versions,
+        currentVersionId: currentVersionId,
+        lockedLines: lockedLines,
+        takes: sunoTakes,
       );
       history = await _history.upsert(session);
       return;
@@ -986,6 +1861,10 @@ class GenerationProvider extends ChangeNotifier {
       sunoFeedback: sunoFeedback,
       llmJudgeNotes: llmJudgeNotes,
       abComparison: abComparison,
+      versions: versions,
+      currentVersionId: currentVersionId,
+      lockedLines: lockedLines,
+      takes: sunoTakes,
     );
     history = await _history.upsert(session);
   }
@@ -998,6 +1877,9 @@ class GenerationProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _editSnapshotTimer?.cancel();
+    _draftSaveTimer?.cancel();
     _client.close();
     super.dispose();
   }

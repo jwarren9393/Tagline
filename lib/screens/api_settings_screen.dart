@@ -396,6 +396,39 @@ class _ApiSettingsScreenState extends State<ApiSettingsScreen> {
             ],
 
             const SizedBox(height: 16),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Split-Model Mode (Fast prep + Primary writing)'),
+              subtitle: const Text(
+                'Prep, outline, and style passes use the fast model; '
+                'drafting and rewriting use the primary model.',
+                style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+              ),
+              value: settings.splitModelEnabled,
+              activeThumbColor: AppColors.amber,
+              onChanged: (v) => settings.setSplitModelEnabled(v),
+            ),
+            if (settings.splitModelEnabled) ...[
+              const SizedBox(height: 8),
+              _FastModelCard(
+                effectiveModelId: settings.effectiveFastModel,
+                isUsingPrimaryFallback: settings.fastModel == null ||
+                    settings.fastModel!.trim().isEmpty,
+                modelInfo: settings.fastModelInfo,
+                runtime: settings.fastRuntime,
+                hasCatalog: settings.catalog.isNotEmpty,
+                onBrowse: () => showBrowseModelsSheet(
+                  context,
+                  title: 'Choose fast / prep model',
+                  selectedModelId: settings.effectiveFastModel,
+                  onSelect: (m) => settings.saveFastModel(m.id),
+                ),
+                onEditCustom: () => _editCustomFastModel(context, settings),
+                onReset: () => settings.saveFastModel(null),
+              ),
+            ],
+
+            const SizedBox(height: 16),
             TextField(
               controller: _modelController,
               focusNode: _modelFocus,
@@ -463,6 +496,43 @@ class _ApiSettingsScreenState extends State<ApiSettingsScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _editCustomFastModel(
+    BuildContext context,
+    SettingsProvider settings,
+  ) async {
+    final ctrl = TextEditingController(
+      text: settings.fastModel ?? settings.model,
+    );
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Fast / Prep Model ID'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Model ID',
+            hintText: 'e.g. deepseek/deepseek-v4-pro',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (saved != null) {
+      await settings.saveFastModel(saved);
+    }
   }
 }
 
@@ -608,6 +678,127 @@ class _SelectedModelCard extends StatelessWidget {
             onPressed: onBrowse,
             icon: const Icon(Icons.list_alt, size: 18),
             label: const Text('Browse models'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FastModelCard extends StatelessWidget {
+  const _FastModelCard({
+    required this.effectiveModelId,
+    required this.isUsingPrimaryFallback,
+    required this.modelInfo,
+    required this.runtime,
+    required this.hasCatalog,
+    required this.onBrowse,
+    required this.onEditCustom,
+    required this.onReset,
+  });
+
+  final String effectiveModelId;
+  final bool isUsingPrimaryFallback;
+  final NanoGptModelInfo? modelInfo;
+  final NanoGptModelRuntimeStats? runtime;
+  final bool hasCatalog;
+  final VoidCallback onBrowse;
+  final VoidCallback onEditCustom;
+  final VoidCallback onReset;
+
+  @override
+  Widget build(BuildContext context) {
+    final statLabels = <String>[
+      if (modelInfo?.contextLabel != null) modelInfo!.contextLabel!,
+      if (modelInfo?.subscriptionIncluded == true) 'Included',
+      if (runtime?.tpsLabel != null) runtime!.tpsLabel!,
+      if (runtime?.ttftLabel != null) runtime!.ttftLabel!,
+    ];
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.inkElevated,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.bolt, size: 18, color: AppColors.amber),
+              const SizedBox(width: 6),
+              const Text(
+                'Fast / Prep Model',
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13,
+                  color: AppColors.amber,
+                ),
+              ),
+              const Spacer(),
+              if (isUsingPrimaryFallback)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.inkSoft,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: AppColors.line),
+                  ),
+                  child: const Text(
+                    'Defaulting to primary',
+                    style: TextStyle(fontSize: 11, color: AppColors.textMuted),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            modelInfo?.displayName ?? effectiveModelId,
+            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+          ),
+          Text(
+            effectiveModelId,
+            style: const TextStyle(color: AppColors.textMuted, fontSize: 12),
+          ),
+          if (statLabels.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            ModelChipWrap(labels: statLabels),
+          ],
+          if (modelInfo?.pricingLine != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              modelInfo!.pricingLine!,
+              style: const TextStyle(fontSize: 12, color: AppColors.mint),
+            ),
+          ],
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (hasCatalog)
+                OutlinedButton.icon(
+                  onPressed: onBrowse,
+                  icon: const Icon(Icons.list_alt, size: 18),
+                  label: const Text('Choose fast model'),
+                ),
+              OutlinedButton.icon(
+                onPressed: onEditCustom,
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                label: const Text('Set ID'),
+              ),
+              if (!isUsingPrimaryFallback)
+                TextButton(
+                  onPressed: onReset,
+                  child: const Text('Reset to primary'),
+                ),
+            ],
           ),
         ],
       ),

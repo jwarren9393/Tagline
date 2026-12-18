@@ -56,27 +56,33 @@ lib/
   main.dart
   theme/app_theme.dart
   models/
-    song_idea.dart              # mode: generate | rescue; optional InspirationDna / LyricRescueInput
+    song_idea.dart              # mode: generate | rescue; optional InspirationDna / LyricRescueInput / targetBpm
     inspiration_dna.dart        # + AudioProfile (BPM/duration/gain)
-    lyric_rescue_input.dart
+    lyric_rescue_input.dart     # + targetBpm
+    songwriting_draft.dart      # Songwriting Tab draft model
     generation_result.dart, generation_session.dart
+    suno_take.dart, vibe_profile.dart
   data/cliche_families.dart, genre_templates.dart, eval_fixtures.dart
   prompts/system_prompts.dart          # CORE EXPERTISE (craft + DNA + rescue + judge + A/B)
   services/
     app_paths.dart, portable_data_migrator.dart
     nanogpt_client.dart, nanogpt_catalog_service.dart
-    lyric_pipeline.dart                # generate + rescue + A/B branch
+    lyric_pipeline.dart                # generate + rescue + A/B branch + line-lock guards
+    line_lock_service.dart             # section/line parsing + prompt locks + post-pass restore
+    suno_limits.dart                   # live Suno character-limit gauges
     inspiration_dna_service.dart
     musicbrainz_client.dart, genius_client.dart, deezer_client.dart
-    secure_settings.dart, history_store.dart
+    secure_settings.dart, history_store.dart, vibe_vault_store.dart
+    songwriting_draft_store.dart, songwriting_helpers.dart, rhyme_helper.dart
+    metronome_service.dart, voice_memo_service.dart
     track_match.dart                   # strict title match shared by Genius/Deezer
     history_store.dart, export_service.dart
     prompt_eval.dart, llm_judge.dart
     syllable_analyzer.dart, cliche_detector.dart, secure_settings.dart
   providers/settings_provider.dart, generation_provider.dart
   screens/
-    home_shell.dart                    # New song / Lyric Rescue / Session segmented switcher
-    idea_intake_screen.dart, lyric_rescue_screen.dart
+    home_shell.dart                    # New song / Lyric Rescue / Songwriting / Session switcher
+    idea_intake_screen.dart, lyric_rescue_screen.dart, songwriting_screen.dart
     generating_screen.dart, results_screen.dart, history_screen.dart
     settings_hub_screen.dart, api_settings_screen.dart
   widgets/...
@@ -90,10 +96,11 @@ lib/
 |-----------|--------|------|
 | `idea` | `IdeaIntakeScreen` | Free text + genre/mood/constraints + Inspiration DNA |
 | `rescue` | `LyricRescueScreen` | Paste existing Suno lyrics/style + creator intent |
+| `songwriting` | `SongwritingScreen` | Hand-written drafts, metronome/tap tempo, flow check, rhymes, boneyard, voice memos |
 | `generating` | `GeneratingScreen` | Per-pass progress list (generate or rescue) |
 | `results` | `ResultsScreen` | Lyrics / Style / Exclude + tools + refine chat |
 
-Home shows a **New song / Lyric Rescue / Session** segmented control (`_newIdea`, `_rescueIdea`, and `_sessionIdea` stay isolated in `GenerationProvider`, so opening a session from History loads into **Session** without overwriting **New song**). Settings is a pushed hub (`SettingsHubScreen` → `ApiSettingsScreen`), not an `AppView`.
+Home shows a **New song / Lyric Rescue / Songwriting / Session** segmented control (`_newIdea`, `_rescueIdea`, and `_sessionIdea` stay isolated in `GenerationProvider`, so opening a session from History loads into **Session** without overwriting **New song**). Settings is a pushed hub (`SettingsHubScreen` → `ApiSettingsScreen`), not an `AppView`.
 
 **Inspiration DNA** (idea intake): artist / song / optional paste → MusicBrainz tags + Genius ephemeral lyrics analysis + Deezer BPM/duration/gain → NanoGPT abstract formula. Genius lyrics are analysis-only and must not appear in Style/Lyrics outputs. Each enrichment source only attaches on a real match (miss > wrong song). Measured Deezer audio seeds Style (BPM may be half-timed for ballads).
 
@@ -108,12 +115,12 @@ Rescue controls on `LyricRescueInput` (UI switches on `LyricRescueScreen`; chips
 
 Constraint text is injected via `constraintsPromptBlock()` into diagnose / rewrite / anti-slop / optimize.
 
-### 3.4 Data flow
+### 3.4 Data flow & Phase 1 pipeline controls
 
 ```
 User SongIdea (mode=generate)
     → LyricPipeline.generate()
-        → NanoGptClient.chat() × N passes
+        → NanoGptClient.chat() × N passes (routed to fastModel / primaryModel when Split-Model Mode is enabled)
         → GenerationResult { lyrics, stylePrompt, excludeStyles, title, notes, passArtifacts }
 
 User SongIdea (mode=rescue, LyricRescueInput)
@@ -124,6 +131,9 @@ User SongIdea (mode=rescue, LyricRescueInput)
     → SyllableAnalyzer + ClicheDetector → LyricFeedback
     → UI panels (editable) + copy / share pack
 ```
+
+- **Split-Model Mode**: `userdata/settings.json` stores `nanogpt_split_model_enabled` (`bool`, default `false`) and `nanogpt_fast_model` (`String?`, falls back to `nanogpt_model`). `generate()` routes `inspiration`, `scenes`, `arc`, `style` to `fastModel` and `draft`, `cliche`, `optimize` to `primaryModel`. `rescue()` routes `diagnose`, `style` to `fastModel` and `rewrite`, `cliche`, `optimize` to `primaryModel`. `PipelinePass.modelUsed` records the model per pass.
+- **Cancel & Resume Checkpointing**: `PipelineCancellationToken` aborts active `NanoGptClient.chat()` / `chatStream()` requests with `PipelineCancelledException`. `GenerationProvider` checkpoints `passArtifacts` as each pass completes; `LyricPipeline.generate()` and `rescue()` accept `resumeFromPassId` + `existingArtifacts` to skip completed passes on `retryFromFailedPass()`.
 
 Refinement paths (post-generate):
 - `makeMoreSpecific()` — full lyrics rewrite for concreteness
@@ -172,7 +182,7 @@ JSON extraction helper: `extractJsonObject()` (handles fences / surrounding pros
 | **Android** | `<getExternalStorageDirectory()>/userdata/` when available (USB-visible under `Android/data/com.tagline.tagline/files/userdata`); else documents `userdata/` |
 | **Linux** | `<documents>/userdata/` |
 
-Contents: `tagline_history.json`, `settings.json`, `api_key.txt`, `temp/`, marker `.migrated_portable_v1`.  
+Contents: `tagline_history.json`, `vibe_vault.json`, `settings.json`, `api_key.txt`, `temp/`, marker `.migrated_portable_v1`.  
 Settings hub shows the absolute path with copy-to-clipboard.  
 **Android honesty:** the app cannot be a fully portable zip like Windows. Package install is required; `userdata/` under external files is the best USB-browsable location. Private app sandbox (`app_flutter`) is no longer the ongoing store when external files are available.
 
@@ -407,6 +417,11 @@ As of portable userdata **1.0.1+3** + Inspiration DNA + Lyric Rescue:
 - Prompt visibility + regenerate / new-idea / history reuse (mode-aware)
 - Export/share (Suno pack + portable `.tagline.json` session/history + Settings **Universal backup** `tagline.backup`), Suno feedback, history search+tags, LLM judge, A/B
 - Live NanoGPT catalog / credits / favorites settings (Anima-parity UX)
+- **Results Screen Power-Up (Phase 2)**:
+  - **Version History & Undo**: `SongVersion` snapshots on `GenerationSession` (capped at 20, keeping initial + recent); Undo/Redo + Versions sheet in `LyricsEditorPanel`.
+  - **Before/After Compare**: `LyricDiffView` (`lib/widgets/lyric_diff_view.dart`) compares current lyrics against Original Input, Initial Draft, Previous Version, or A/B variants with `Copy Diff` and `Revert Section`.
+  - **Line Locking**: `LockedLine` + `LineLockService` preserve locked lines verbatim across `cliche`, `optimize`, `rescue`, `makeMoreSpecific`, `regenerateSection`, and `sendChat`.
+  - **Inline Craft & Gauges**: `Lines & Locks` view displays per-line syllable pills (`SyllableAnalyzer.analyzeLines`) and cliché phrase highlights (`ClicheDetector`); `SunoLimits` drives live character gauges on Style/Exclude/Lyrics alongside one-tap `CopyButton`s (including Title).
 - Portable `userdata/` (Windows exe-dir; Android external files when possible) + Settings Data folder tile
 - Prior: streaming, history persistence, local eval, multi-pass, expanded genre/mood favorites
 - Dependencies: `share_plus`, `path_provider`, `path`, `file_picker`, …

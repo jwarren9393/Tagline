@@ -157,6 +157,8 @@ class _UniversalBackupCard extends StatelessWidget {
                       final parts = <String>[
                         if (outcome.restoredSettings) 'settings',
                         '${outcome.sessionCount} session${outcome.sessionCount == 1 ? '' : 's'}',
+                        if (outcome.vibeCount > 0)
+                          '${outcome.vibeCount} vibe${outcome.vibeCount == 1 ? '' : 's'}',
                       ];
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(

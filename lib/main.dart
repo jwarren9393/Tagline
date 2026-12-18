@@ -19,8 +19,10 @@ Future<void> main() async {
   await settings.load();
 
   final generation = GenerationProvider(secure);
-  // Warm history cache in the background
+  // Warm history, vibe vault, and songwriting drafts in the background
   generation.loadHistory();
+  generation.loadVibeVault();
+  generation.loadSongwritingDrafts();
 
   runApp(
     MultiProvider(

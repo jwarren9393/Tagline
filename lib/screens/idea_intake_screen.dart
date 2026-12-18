@@ -8,6 +8,7 @@ import '../providers/generation_provider.dart';
 import '../providers/settings_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/favorite_picker_field.dart';
+import '../widgets/vibe_vault_sheet.dart';
 
 class IdeaIntakeScreen extends StatefulWidget {
   const IdeaIntakeScreen({super.key});
@@ -94,6 +95,20 @@ class _IdeaIntakeScreenState extends State<IdeaIntakeScreen> {
                         fontWeight: FontWeight.w400,
                       ),
                 ),
+                if (gen.newIdea.targetBpm != null) ...[
+                  const SizedBox(height: 10),
+                  InputChip(
+                    avatar: const Icon(
+                      Icons.speed,
+                      size: 16,
+                      color: AppColors.mint,
+                    ),
+                    label: Text(
+                      'Target tempo: ${gen.newIdea.targetBpm} BPM (from Songwriting)',
+                    ),
+                    onDeleted: gen.clearNewTargetBpm,
+                  ),
+                ],
                 if (!settings.hasApiKey) ...[
                   const SizedBox(height: 16),
                   Container(
@@ -360,6 +375,16 @@ class _IdeaIntakeScreenState extends State<IdeaIntakeScreen> {
                     },
               icon: const Icon(Icons.auto_awesome),
               label: const Text('Generate Suno-ready output'),
+            ),
+            OutlinedButton.icon(
+              onPressed: gen.busy
+                  ? null
+                  : () {
+                      _sync(gen);
+                      showVibeVaultSheet(context);
+                    },
+              icon: const Icon(Icons.auto_awesome_motion, size: 18),
+              label: const Text('Vibe Vault'),
             ),
             OutlinedButton.icon(
               onPressed: gen.busy ? null : gen.clearNewIdea,

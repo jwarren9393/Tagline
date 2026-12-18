@@ -15,6 +15,7 @@ class SongIdea {
     this.inspirationSong = '',
     this.inspirationLyricsExcerpt = '',
     this.inspirationDna,
+    this.targetBpm,
     this.mode = 'generate',
     this.rescue,
   });
@@ -31,6 +32,9 @@ class SongIdea {
   final String inspirationSong;
   final String inspirationLyricsExcerpt;
   final InspirationDna? inspirationDna;
+
+  /// Optional target tempo carried over from the Songwriting tab.
+  final int? targetBpm;
 
   /// `generate` (idea → song) or `rescue` (existing Suno lyrics → craft rewrite).
   final String mode;
@@ -66,10 +70,12 @@ class SongIdea {
     String? inspirationSong,
     String? inspirationLyricsExcerpt,
     InspirationDna? inspirationDna,
+    int? targetBpm,
     String? mode,
     LyricRescueInput? rescue,
     bool clearGenre = false,
     bool clearInspirationDna = false,
+    bool clearTargetBpm = false,
     bool clearRescue = false,
   }) {
     return SongIdea(
@@ -86,6 +92,7 @@ class SongIdea {
       inspirationDna: clearInspirationDna
           ? null
           : (inspirationDna ?? this.inspirationDna),
+      targetBpm: clearTargetBpm ? null : (targetBpm ?? this.targetBpm),
       mode: mode ?? this.mode,
       rescue: clearRescue ? null : (rescue ?? this.rescue),
     );
@@ -117,6 +124,9 @@ class SongIdea {
     if (constraints.trim().isNotEmpty) {
       buf.writeln('\nCONSTRAINTS: ${constraints.trim()}');
     }
+    if (targetBpm != null) {
+      buf.writeln('\nTARGET TEMPO: $targetBpm BPM');
+    }
     if (inspirationDna != null && !inspirationDna!.isEmpty) {
       buf.writeln();
       buf.writeln(inspirationDna!.toPromptBlock());
@@ -147,6 +157,7 @@ class SongIdea {
         'inspirationSong': inspirationSong,
         'inspirationLyricsExcerpt': inspirationLyricsExcerpt,
         if (inspirationDna != null) 'inspirationDna': inspirationDna!.toJson(),
+        if (targetBpm != null) 'targetBpm': targetBpm,
         'mode': mode,
         if (rescue != null) 'rescue': rescue!.toJson(),
       };
@@ -177,6 +188,7 @@ class SongIdea {
       inspirationLyricsExcerpt:
           json['inspirationLyricsExcerpt'] as String? ?? '',
       inspirationDna: dna,
+      targetBpm: (json['targetBpm'] as num?)?.toInt(),
       mode: json['mode'] as String? ?? 'generate',
       rescue: rescue,
     );

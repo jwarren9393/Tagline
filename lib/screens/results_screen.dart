@@ -5,10 +5,14 @@ import '../models/generation_session.dart';
 import '../models/lyric_rescue_input.dart';
 import '../providers/generation_provider.dart';
 import '../services/export_service.dart';
+import '../services/suno_limits.dart';
 import '../theme/app_theme.dart';
 import '../widgets/eval_panel.dart';
 import '../widgets/feedback_panel.dart';
+import '../widgets/lyrics_editor_panel.dart';
 import '../widgets/output_panel.dart';
+import '../widgets/suno_takes_panel.dart';
+import '../widgets/vibe_vault_sheet.dart';
 import 'history_screen.dart';
 
 class ResultsScreen extends StatefulWidget {
@@ -222,6 +226,22 @@ class _ResultsScreenState extends State<ResultsScreen> {
           ),
         ),
         OutlinedButton.icon(
+          onPressed: gen.busy
+              ? null
+              : () async {
+                  final saved = await showSaveCurrentVibeDialog(context);
+                  if (saved != null && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Saved "${saved.name}" to Vibe Vault'),
+                      ),
+                    );
+                  }
+                },
+          icon: const Icon(Icons.bookmark_add_outlined, size: 18),
+          label: const Text('Save vibe'),
+        ),
+        OutlinedButton.icon(
           onPressed: gen.busy ? null : () => gen.runLlmJudge(),
           icon: const Icon(Icons.gavel_outlined, size: 18),
           label: const Text('LLM judge'),
@@ -323,20 +343,25 @@ class _ResultsScreenState extends State<ResultsScreen> {
       ),
     );
 
-    final lyricsPanel = OutputPanel(
+    final lyricsPanel = LyricsEditorPanel(
       key: ValueKey('lyrics-${gen.currentSessionId}'),
-      title: result.title.isEmpty ? 'Lyrics' : result.title,
-      subtitle: 'Paste into Suno Lyrics · structure tags on their own lines',
-      text: result.lyrics,
-      editable: true,
-      minLines: 8,
-      maxLines: null,
-      onChanged: gen.setLyricsLocally,
+      gen: gen,
       footer: tools,
     );
 
     final lowerPanels = Column(
       children: [
+        OutputPanel(
+          key: ValueKey('title-${gen.currentSessionId}'),
+          title: 'Title',
+          subtitle: 'Song title for Suno',
+          text: result.title,
+          editable: true,
+          minLines: 1,
+          maxLines: 2,
+          onChanged: gen.setTitleLocally,
+        ),
+        const SizedBox(height: 12),
         OutputPanel(
           key: ValueKey('style-${gen.currentSessionId}'),
           title: 'Style',
@@ -345,6 +370,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
           editable: true,
           minLines: 3,
           maxLines: null,
+          charGauge: SunoLimits.evaluateStyle(result.stylePrompt),
           onChanged: gen.setStyleLocally,
         ),
         const SizedBox(height: 12),
@@ -356,10 +382,13 @@ class _ResultsScreenState extends State<ResultsScreen> {
           editable: true,
           minLines: 2,
           maxLines: null,
+          charGauge: SunoLimits.evaluateExclude(result.excludeStyles),
           onChanged: gen.setExcludeLocally,
         ),
         const SizedBox(height: 12),
         _TagsPanel(gen: gen, tagController: _tagController),
+        const SizedBox(height: 12),
+        SunoTakesPanel(gen: gen),
         const SizedBox(height: 12),
         _SunoFeedbackPanel(gen: gen),
         if (gen.abComparison != null) ...[

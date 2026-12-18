@@ -15,6 +15,8 @@ class SettingsProvider extends ChangeNotifier {
   bool loaded = false;
   bool hasApiKey = false;
   String model = SecureSettings.defaultModel;
+  bool splitModelEnabled = false;
+  String? fastModel;
   bool useSubscription = true;
   List<FavoriteModel> favorites = [];
   List<String> favoriteGenreIds = [];
@@ -29,6 +31,7 @@ class SettingsProvider extends ChangeNotifier {
   String providerFilter = NanoGptCatalogFilters.allProviderId;
 
   NanoGptModelRuntimeStats? selectedRuntime;
+  NanoGptModelRuntimeStats? fastRuntime;
 
   SecureSettings get settings => _settings;
   NanoGptCatalogService get catalogService => _catalog;
@@ -40,6 +43,23 @@ class SettingsProvider extends ChangeNotifier {
   NanoGptModelInfo? get selectedModelInfo {
     for (final m in catalog) {
       if (m.id == model) return m;
+    }
+    return null;
+  }
+
+  String get effectiveFastModel {
+    if (splitModelEnabled &&
+        fastModel != null &&
+        fastModel!.trim().isNotEmpty) {
+      return fastModel!.trim();
+    }
+    return model;
+  }
+
+  NanoGptModelInfo? get fastModelInfo {
+    final target = effectiveFastModel;
+    for (final m in catalog) {
+      if (m.id == target) return m;
     }
     return null;
   }
@@ -70,6 +90,8 @@ class SettingsProvider extends ChangeNotifier {
     final key = await _settings.getApiKey();
     hasApiKey = key != null && key.isNotEmpty;
     model = await _settings.getModel();
+    splitModelEnabled = await _settings.getSplitModelEnabled();
+    fastModel = await _settings.getFastModel();
     useSubscription = await _settings.getUseSubscription();
     favorites = await _settings.getFavorites();
     favoriteGenreIds = await _settings.getFavoriteGenreIds();
@@ -111,7 +133,25 @@ class SettingsProvider extends ChangeNotifier {
     catalog = [];
     catalogError = null;
     selectedRuntime = null;
+    fastRuntime = null;
     notifyListeners();
+  }
+
+  Future<void> setSplitModelEnabled(bool value) async {
+    await _settings.setSplitModelEnabled(value);
+    splitModelEnabled = value;
+    notifyListeners();
+    if (value) {
+      await _loadFastRuntime();
+    }
+  }
+
+  Future<void> saveFastModel(String? value) async {
+    final trimmed = value?.trim() ?? '';
+    await _settings.setFastModel(trimmed.isEmpty ? null : trimmed);
+    fastModel = trimmed.isEmpty ? null : trimmed;
+    notifyListeners();
+    await _loadFastRuntime();
   }
 
   Future<void> saveModel(String value) async {
@@ -181,6 +221,9 @@ class SettingsProvider extends ChangeNotifier {
         providerFilter = NanoGptCatalogFilters.allProviderId;
       }
       await _loadSelectedRuntime();
+      if (splitModelEnabled) {
+        await _loadFastRuntime();
+      }
       // Warm a few browse-relevant stats
       final warm = filteredCatalog.take(12).map((m) => m.id);
       _catalog.prefetchRuntimeStats(warm);
@@ -199,6 +242,16 @@ class SettingsProvider extends ChangeNotifier {
       return;
     }
     selectedRuntime = await _catalog.fetchRuntimeStats(model);
+    notifyListeners();
+  }
+
+  Future<void> _loadFastRuntime() async {
+    final target = effectiveFastModel;
+    if (target.isEmpty) {
+      fastRuntime = null;
+      return;
+    }
+    fastRuntime = await _catalog.fetchRuntimeStats(target);
     notifyListeners();
   }
 

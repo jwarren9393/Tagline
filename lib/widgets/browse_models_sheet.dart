@@ -6,7 +6,12 @@ import '../providers/settings_provider.dart';
 import '../theme/app_theme.dart';
 import 'model_chips.dart';
 
-Future<void> showBrowseModelsSheet(BuildContext context) {
+Future<void> showBrowseModelsSheet(
+  BuildContext context, {
+  String title = 'Browse models',
+  String? selectedModelId,
+  Future<void> Function(NanoGptModelInfo model)? onSelect,
+}) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -14,12 +19,24 @@ Future<void> showBrowseModelsSheet(BuildContext context) {
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
     ),
-    builder: (ctx) => const _BrowseModelsSheet(),
+    builder: (ctx) => _BrowseModelsSheet(
+      title: title,
+      selectedModelId: selectedModelId,
+      onSelect: onSelect,
+    ),
   );
 }
 
 class _BrowseModelsSheet extends StatefulWidget {
-  const _BrowseModelsSheet();
+  const _BrowseModelsSheet({
+    required this.title,
+    this.selectedModelId,
+    this.onSelect,
+  });
+
+  final String title;
+  final String? selectedModelId;
+  final Future<void> Function(NanoGptModelInfo model)? onSelect;
 
   @override
   State<_BrowseModelsSheet> createState() => _BrowseModelsSheetState();
@@ -158,7 +175,7 @@ class _BrowseModelsSheetState extends State<_BrowseModelsSheet> {
                 children: [
                   Expanded(
                     child: Text(
-                      'Browse models',
+                      widget.title,
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
                   ),
@@ -271,7 +288,8 @@ class _BrowseModelsSheetState extends State<_BrowseModelsSheet> {
                   final m = models[index];
                   final runtime =
                       settings.catalogService.cachedRuntimeStats(m.id);
-                  final selected = settings.model == m.id;
+                  final selected =
+                      (widget.selectedModelId ?? settings.model) == m.id;
                   final fav = settings.isFavorite(m.id);
                   return ListTile(
                     selected: selected,
@@ -306,7 +324,11 @@ class _BrowseModelsSheetState extends State<_BrowseModelsSheet> {
                       onPressed: () => settings.toggleFavoriteFor(m),
                     ),
                     onTap: () async {
-                      await settings.saveModel(m.id);
+                      if (widget.onSelect != null) {
+                        await widget.onSelect!(m);
+                      } else {
+                        await settings.saveModel(m.id);
+                      }
                       if (context.mounted) Navigator.pop(context);
                     },
                   );

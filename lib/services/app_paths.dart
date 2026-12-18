@@ -31,6 +31,8 @@ class AppPaths {
   final Directory root;
 
   static const historyFileName = 'tagline_history.json';
+  static const vibeVaultFileName = 'vibe_vault.json';
+  static const songwritingDraftsFileName = 'songwriting_drafts.json';
   static const settingsFileName = 'settings.json';
   static const apiKeyFileName = 'api_key.txt';
 
@@ -79,13 +81,24 @@ class AppPaths {
 
   Directory get tempDirectory => Directory(p.join(root.path, 'temp'));
 
+  Directory get songwritingMemosDirectory =>
+      Directory(p.join(root.path, 'songwriting_memos'));
+
   File get historyFile => File(p.join(root.path, historyFileName));
+
+  File get vibeVaultFile => File(p.join(root.path, vibeVaultFileName));
+
+  File get songwritingDraftsFile =>
+      File(p.join(root.path, songwritingDraftsFileName));
 
   File get settingsFile => File(p.join(root.path, settingsFileName));
 
   File get apiKeyFile => File(p.join(root.path, apiKeyFileName));
 
   Future<Directory> ensureTemp() => _ensure(tempDirectory);
+
+  Future<Directory> ensureSongwritingMemos() =>
+      _ensure(songwritingMemosDirectory);
 
   Future<void> _ensureLayout() async {
     await ensureTemp();

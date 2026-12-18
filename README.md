@@ -13,6 +13,7 @@ Songwriters and producers who use Suno and want lyrics that actually sing: concr
 - **Multi-pass generation** (not one-shot): optional Inspiration DNA → voice brief → story arc → draft → anti-slop → Suno optimize → style prompt
 - **Inspiration DNA** — artist/song → MusicBrainz tags + Genius (ephemeral lyric patterns) + Deezer BPM/duration/gain → abstract formula (never a copy)
 - **Lyric Rescue** — separate home mode to paste an existing Suno song (lyrics + Style + your intent) and remaster craft for remix/cover paste-back, with toggles to preserve structure, tighten verses, or rewrite the chorus
+- **Songwriting Tab** — dedicated hand-writing workspace with auto-saved multi-draft notebook (`userdata/songwriting_drafts.json`), background-friendly metronome (`AudioFocus.none` so external apps keep playing) + Tap Tempo, one-tap `[Tag]` bar, live syllable/flow check, offline Tap-to-Rhyme & syllable-grouped synonym drawer, Boneyard scratchpad, quick voice memos (`userdata/songwriting_memos/`), and one-tap **Send to Lyric Rescue / New Song** with BPM carry-over
 - **Live streaming** of each pass into the progress UI (SSE via NanoGPT)
 - **Original prompt on results** — view/edit, regenerate from it, or start a new idea; reuse from History
 - **Suno-accurate formatting**: section tags on their own lines; Style = sound only; negatives in Exclude Styles
@@ -20,12 +21,17 @@ Songwriters and producers who use Suno and want lyrics that actually sing: concr
 - Settings chips for lyric-friendly NanoGPT models
 - **A/B test** lyric variants (standard vs voice/substance); keeps the higher eval score
 - **Suno feedback loop** — note what rushed/worked after generating in Suno; feeds Refine
+- **Suno Link & Take Tracker** — log generated Suno track links/takes, toggle quick issue tags (`Vocals too poppy`, `Chorus buried`, `Bridge rushed`, etc.), and send take feedback straight into Refine
+- **Vibe Vault** — save reusable Style + Exclude + Inspiration DNA blueprints as named, pinnable presets and apply them to New Song or Lyric Rescue
+- **Results Screen Power-Up** — in-song version history & undo/redo, before/after diff compare with section revert, per-line locking across rewrites/rescues, inline syllable counts & cliché highlights, and one-tap Copy buttons with live Suno character gauges
 - **Export** — copy full pack or share `.txt` (Style + Exclude + Lyrics + original prompt)
 - **History & Session tab** — auto-save, pin, search, tags, reopen into a dedicated **Session** tab (without overwriting **New song**), reuse prompt; portable `.tagline.json` import/export
 - **Universal backup** — export/import one `.tagline.json` file with all settings, model selections, favorites, API key, and sessions to keep devices aligned
 - **Mobile-friendly layout** — clears system nav/gesture bar; page scrolls from inside text fields
 - **Genre templates**, section regen, refinement chat
 - **Anima-style API & connection** — live model catalog, credits sheet, favorites, subscription toggle
+- **Split-Model Mode** — optionally assign a fast/cheaper model for prep/outline/style passes while reserving your primary model for lyric drafting and rewriting
+- **Cancel & Retry from Failed Pass** — stop a run mid-flight without losing completed passes, and resume directly from the stopped or failed pass
 - **Secure NanoGPT API key** storage (`flutter_secure_storage`)
 - **Branded launcher icon** — amber serif **T** on charcoal (Android / Windows)
 
@@ -43,7 +49,7 @@ Tagline keeps its own state in a single **`userdata/`** folder (Boundless-style)
 | **Android** | App external files → `Android/data/com.tagline.tagline/files/userdata/` when available (USB-visible). Android still needs a normal APK install — it cannot be a free-moving portable zip like Windows. |
 | **Linux** | Under the app documents tree → `userdata/` |
 
-Inside: history JSON, `settings.json`, `api_key.txt`, temp export staging. **Settings → Data folder** shows the path and can copy it.
+Inside: history JSON, `vibe_vault.json`, `songwriting_drafts.json`, `songwriting_memos/`, `settings.json`, `api_key.txt`, temp export staging. **Settings → Data folder** shows the path and can copy it.
 
 ## Setup
 

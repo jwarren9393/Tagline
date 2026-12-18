@@ -230,6 +230,7 @@ Hard rules:
 $clicheListForPrompt
 - Keep structure tags on their own lines. Chorus sung lines identical across repeats
   (parenthetical ad-libs may vary).
+- If LOCKED LINES are provided in the user message, preserve every locked line verbatim in its section.
 - If REWRITE CHORUS is off and a distinctive hook is strong and not cliché, keep or lightly sharpen it.
 - If REWRITE CHORUS is on, invent a new short concrete hook for THIS song (no phoenix synonym stacks).
 - If TIGHTEN VERSE LENGTH is on, compress verse lines toward ~6–8 syllables where natural.
@@ -438,6 +439,7 @@ Replace with:
 - One earned detail max per section
 - A real turn between sections
 - Even syllable counts within each section (pre-chorus included); ~6–8 when tightening
+- If LOCKED LINES are provided, keep those exact lines verbatim in their sections.
 
 $fewShotGoodVsBad
 
@@ -469,6 +471,7 @@ Polish for:
 - Trim anything that will rush the vocal
 - If ACTIVE RESCUE CONSTRAINTS are present: honor them (tighten verses / rewrite chorus /
   preserve structure). Do not undo a chorus rewrite or re-inflate tightened lines.
+- If LOCKED LINES are provided: keep every locked line verbatim in its section.
 
 Output STRICTLY as JSON (no markdown fences):
 {
@@ -504,6 +507,7 @@ You are Tagline's substance sharpener.
 Rewrite lyrics to have clearer voice and stronger section turns while keeping structure tags.
 Replace vague emotion with plain speech + ONE earned detail — not a prop dump.
 Keep conversational tone and syllable consistency.
+If LOCKED LINES are provided, preserve those exact lines verbatim in their sections.
 Output ONLY the lyrics.
 ''';
 
@@ -511,6 +515,7 @@ Output ONLY the lyrics.
 You are Tagline's section rewriter for Suno lyrics.
 Regenerate ONLY the content under $sectionTag (keep the tag line).
 Match the song's voice, anti-slop standard, and syllable consistency with neighboring sections.
+If LOCKED LINES are provided, preserve those exact lines verbatim.
 Return the FULL lyrics with only that section changed. Output ONLY lyrics.
 ''';
 
@@ -520,6 +525,7 @@ Help the user refine lyrics and style prompts. Follow Suno formatting and anti-s
 When asked to revise, return clear before/after or the full updated field as appropriate.
 Be concise and practical. Prefer human voice over literary prop lists.
 If SUNO FEEDBACK notes are present, prioritize fixing those delivery issues.
+If LOCKED LINES are provided, preserve those exact lines verbatim when suggesting rewrites.
 $sunoFormattingRules
 ''';
 

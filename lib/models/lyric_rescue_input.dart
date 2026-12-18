@@ -9,6 +9,7 @@ class LyricRescueInput {
     this.preserveStructureStrictly = true,
     this.tightenVerseLength = false,
     this.rewriteChorus = false,
+    this.targetBpm,
   });
 
   final String title;
@@ -27,6 +28,9 @@ class LyricRescueInput {
 
   /// Replace the original chorus with a stronger, concrete, Suno-friendly hook.
   final bool rewriteChorus;
+
+  /// Optional target tempo carried over from the Songwriting tab.
+  final int? targetBpm;
 
   bool get isValid => lyrics.trim().length >= 40;
 
@@ -52,6 +56,8 @@ class LyricRescueInput {
     bool? preserveStructureStrictly,
     bool? tightenVerseLength,
     bool? rewriteChorus,
+    int? targetBpm,
+    bool clearTargetBpm = false,
   }) {
     return LyricRescueInput(
       title: title ?? this.title,
@@ -63,6 +69,7 @@ class LyricRescueInput {
           preserveStructureStrictly ?? this.preserveStructureStrictly,
       tightenVerseLength: tightenVerseLength ?? this.tightenVerseLength,
       rewriteChorus: rewriteChorus ?? this.rewriteChorus,
+      targetBpm: clearTargetBpm ? null : (targetBpm ?? this.targetBpm),
     );
   }
 
@@ -77,6 +84,9 @@ class LyricRescueInput {
     if (creatorNotes.trim().isNotEmpty) {
       buf.writeln('\nCREATOR INTENT / NOTES (honor these — this is the soul):');
       buf.writeln(creatorNotes.trim());
+    }
+    if (targetBpm != null) {
+      buf.writeln('\nTARGET TEMPO: $targetBpm BPM');
     }
     if (stylePrompt.trim().isNotEmpty) {
       buf.writeln(
@@ -148,6 +158,7 @@ class LyricRescueInput {
         'preserveStructureStrictly': preserveStructureStrictly,
         'tightenVerseLength': tightenVerseLength,
         'rewriteChorus': rewriteChorus,
+        if (targetBpm != null) 'targetBpm': targetBpm,
       };
 
   factory LyricRescueInput.fromJson(Map<String, dynamic> json) {
@@ -168,6 +179,7 @@ class LyricRescueInput {
           flag('preserveStructureStrictly', fallback: true),
       tightenVerseLength: flag('tightenVerseLength'),
       rewriteChorus: flag('rewriteChorus'),
+      targetBpm: (json['targetBpm'] as num?)?.toInt(),
     );
   }
 }

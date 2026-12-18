@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../models/generation_result.dart';
 import '../models/inspiration_dna.dart';
 import '../models/lyric_rescue_input.dart';
@@ -5,10 +7,12 @@ import '../models/song_idea.dart';
 import '../prompts/system_prompts.dart';
 import 'cliche_detector.dart';
 import 'inspiration_dna_service.dart';
+import 'line_lock_service.dart';
 import 'nanogpt_client.dart';
 import 'syllable_analyzer.dart';
 
 typedef PassProgressCallback = void Function(List<PipelinePass> passes);
+typedef ArtifactsCallback = void Function(Map<String, String> artifacts);
 
 /// Multi-pass lyric + style generation for Suno.
 class LyricPipeline {
@@ -87,9 +91,32 @@ class LyricPipeline {
   Future<GenerationResult> generate({
     required SongIdea idea,
     PassProgressCallback? onProgress,
+    ArtifactsCallback? onArtifacts,
+    String? primaryModel,
+    String? fastModel,
+    String? resumeFromPassId,
+    Map<String, String>? existingArtifacts,
+    PipelineCancellationToken? cancelToken,
+    List<LockedLine> lockedLines = const [],
   }) async {
+    final hasExplicitPrimary =
+        primaryModel != null && primaryModel.trim().isNotEmpty;
+    final resolvedPrimary = hasExplicitPrimary
+        ? primaryModel.trim()
+        : await _client.settings.getModel();
+    final resolvedFast = (fastModel != null && fastModel.trim().isNotEmpty)
+        ? fastModel.trim()
+        : (hasExplicitPrimary
+            ? resolvedPrimary
+            : await _client.settings.getEffectiveFastModel());
+
     final withInspiration = idea.hasInspirationSource;
     var passes = initialPasses(withInspiration: withInspiration);
+    final resumeIdx = resumeFromPassId == null
+        ? 0
+        : passes.indexWhere((p) => p.id == resumeFromPassId);
+    final startIdx = resumeIdx < 0 ? 0 : resumeIdx;
+
     void update(int index, PipelinePass pass) {
       passes = List<PipelinePass>.from(passes)..[index] = pass;
       onProgress?.call(List.unmodifiable(passes));
@@ -100,20 +127,32 @@ class LyricPipeline {
       required String system,
       required String user,
       required double temperature,
+      required String model,
       bool stripFences = false,
     }) async {
-      update(index, passes[index].copyWith(status: PassStatus.running, output: ''));
+      cancelToken?.throwIfCancelled();
+      update(
+        index,
+        passes[index].copyWith(
+          status: PassStatus.running,
+          output: '',
+          modelUsed: model,
+        ),
+      );
       try {
         final raw = await _client.chat(
           system: system,
           user: user,
           temperature: temperature,
+          model: model,
+          cancelToken: cancelToken,
           onToken: (accumulated) {
             update(
               index,
               passes[index].copyWith(
                 status: PassStatus.running,
                 output: accumulated,
+                modelUsed: model,
               ),
             );
           },
@@ -121,66 +160,134 @@ class LyricPipeline {
         final text = stripFences ? _stripFences(raw) : raw;
         update(
           index,
-          passes[index].copyWith(status: PassStatus.done, output: text),
+          passes[index].copyWith(
+            status: PassStatus.done,
+            output: text,
+            modelUsed: model,
+          ),
         );
         return text;
+      } on PipelineCancelledException {
+        update(
+          index,
+          passes[index].copyWith(
+            status: PassStatus.cancelled,
+            error: 'Stopped',
+            modelUsed: model,
+          ),
+        );
+        rethrow;
       } catch (e) {
         update(
           index,
-          passes[index].copyWith(status: PassStatus.failed, error: '$e'),
+          passes[index].copyWith(
+            status: PassStatus.failed,
+            error: '$e',
+            modelUsed: model,
+          ),
         );
         rethrow;
       }
     }
 
-    final artifacts = <String, String>{};
+    final artifacts = Map<String, String>.from(existingArtifacts ?? const {});
     var workingIdea = idea;
     var index = 0;
 
     if (withInspiration) {
-      update(index, passes[index].copyWith(status: PassStatus.running, output: ''));
-      try {
-        InspirationDna dna;
-        if (idea.inspirationDnaIsFresh) {
-          dna = idea.inspirationDna!;
-          update(
-            index,
-            passes[index].copyWith(
-              status: PassStatus.done,
-              output: dna.summary.isEmpty ? dna.encodePretty() : dna.summary,
-            ),
-          );
-        } else {
-          dna = await _inspiration.extract(
-            artist: idea.inspirationArtist,
-            song: idea.inspirationSong,
-            lyricsExcerpt: idea.inspirationLyricsExcerpt,
-            onToken: (accumulated) {
-              update(
-                index,
-                passes[index].copyWith(
-                  status: PassStatus.running,
-                  output: accumulated,
-                ),
-              );
-            },
-          );
-          update(
-            index,
-            passes[index].copyWith(
-              status: PassStatus.done,
-              output: dna.summary.isEmpty ? dna.encodePretty() : dna.summary,
-            ),
-          );
+      if (index < startIdx) {
+        final inspRaw = artifacts['inspiration'] ?? '';
+        if (inspRaw.trim().isNotEmpty) {
+          try {
+            final dna = InspirationDna.fromJson(
+              Map<String, dynamic>.from(jsonDecode(inspRaw) as Map),
+            );
+            workingIdea = idea.copyWith(inspirationDna: dna);
+          } catch (_) {}
         }
-        workingIdea = idea.copyWith(inspirationDna: dna);
-        artifacts['inspiration'] = dna.encodePretty();
-      } catch (e) {
         update(
           index,
-          passes[index].copyWith(status: PassStatus.failed, error: '$e'),
+          passes[index].copyWith(
+            status: PassStatus.done,
+            output: workingIdea.inspirationDna?.summary.isNotEmpty == true
+                ? workingIdea.inspirationDna!.summary
+                : inspRaw,
+            modelUsed: resolvedFast,
+          ),
         );
-        rethrow;
+      } else {
+        cancelToken?.throwIfCancelled();
+        update(
+          index,
+          passes[index].copyWith(
+            status: PassStatus.running,
+            output: '',
+            modelUsed: resolvedFast,
+          ),
+        );
+        try {
+          InspirationDna dna;
+          if (idea.inspirationDnaIsFresh) {
+            dna = idea.inspirationDna!;
+            update(
+              index,
+              passes[index].copyWith(
+                status: PassStatus.done,
+                output: dna.summary.isEmpty ? dna.encodePretty() : dna.summary,
+                modelUsed: resolvedFast,
+              ),
+            );
+          } else {
+            dna = await _inspiration.extract(
+              artist: idea.inspirationArtist,
+              song: idea.inspirationSong,
+              lyricsExcerpt: idea.inspirationLyricsExcerpt,
+              model: resolvedFast,
+              cancelToken: cancelToken,
+              onToken: (accumulated) {
+                update(
+                  index,
+                  passes[index].copyWith(
+                    status: PassStatus.running,
+                    output: accumulated,
+                    modelUsed: resolvedFast,
+                  ),
+                );
+              },
+            );
+            update(
+              index,
+              passes[index].copyWith(
+                status: PassStatus.done,
+                output: dna.summary.isEmpty ? dna.encodePretty() : dna.summary,
+                modelUsed: resolvedFast,
+              ),
+            );
+          }
+          workingIdea = idea.copyWith(inspirationDna: dna);
+          artifacts['inspiration'] = dna.encodePretty();
+          onArtifacts?.call(Map.unmodifiable(artifacts));
+        } on PipelineCancelledException {
+          update(
+            index,
+            passes[index].copyWith(
+              status: PassStatus.cancelled,
+              error: 'Stopped',
+              modelUsed: resolvedFast,
+            ),
+          );
+          rethrow;
+        } catch (e) {
+          update(
+            index,
+            passes[index].copyWith(
+              status: PassStatus.failed,
+              error: '$e',
+              modelUsed: resolvedFast,
+            ),
+          );
+          rethrow;
+        }
       }
       index++;
     }
@@ -199,69 +306,113 @@ class LyricPipeline {
       genreSeed = genreSeed.isEmpty ? dnaHints : '$genreSeed, $dnaHints';
     }
 
-    final scenesJson = await runPass(
-      index: index,
-      system: SystemPrompts.sceneExtractionSystem(),
-      user: ideaBlock,
-      temperature: 0.8,
-    );
-    artifacts['scenes'] = scenesJson;
+    final String scenesJson;
+    if (index < startIdx) {
+      scenesJson = artifacts['scenes'] ?? '';
+      update(
+        index,
+        passes[index].copyWith(
+          status: PassStatus.done,
+          output: scenesJson,
+          modelUsed: resolvedFast,
+        ),
+      );
+    } else {
+      scenesJson = await runPass(
+        index: index,
+        system: SystemPrompts.sceneExtractionSystem(),
+        user: ideaBlock,
+        temperature: 0.8,
+        model: resolvedFast,
+      );
+      artifacts['scenes'] = scenesJson;
+      onArtifacts?.call(Map.unmodifiable(artifacts));
+    }
     index++;
 
-    final arcJson = await runPass(
-      index: index,
-      system: SystemPrompts.arcOutlineSystem(),
-      user: '$ideaBlock\n\nSCENE BANK:\n$scenesJson',
-      temperature: 0.7,
-    );
-    artifacts['arc'] = arcJson;
+    final String arcJson;
+    if (index < startIdx) {
+      arcJson = artifacts['arc'] ?? '';
+      update(
+        index,
+        passes[index].copyWith(
+          status: PassStatus.done,
+          output: arcJson,
+          modelUsed: resolvedFast,
+        ),
+      );
+    } else {
+      arcJson = await runPass(
+        index: index,
+        system: SystemPrompts.arcOutlineSystem(),
+        user: '$ideaBlock\n\nSCENE BANK:\n$scenesJson',
+        temperature: 0.7,
+        model: resolvedFast,
+      );
+      artifacts['arc'] = arcJson;
+      onArtifacts?.call(Map.unmodifiable(artifacts));
+    }
     index++;
 
-    var lyrics = await runPass(
-      index: index,
-      system: SystemPrompts.draftLyricsSystem(),
-      user: '$ideaBlock\n\nSCENE BANK:\n$scenesJson\n\nARC:\n$arcJson',
-      temperature: 0.85,
-      stripFences: true,
-    );
-    artifacts['draft'] = lyrics;
+    var lyrics = '';
+    if (index < startIdx) {
+      lyrics = artifacts['draft'] ?? '';
+      update(
+        index,
+        passes[index].copyWith(
+          status: PassStatus.done,
+          output: lyrics,
+          modelUsed: resolvedPrimary,
+        ),
+      );
+    } else {
+      lyrics = await runPass(
+        index: index,
+        system: SystemPrompts.draftLyricsSystem(),
+        user: '$ideaBlock\n\nSCENE BANK:\n$scenesJson\n\nARC:\n$arcJson',
+        temperature: 0.85,
+        model: resolvedPrimary,
+        stripFences: true,
+      );
+      artifacts['draft'] = lyrics;
+      onArtifacts?.call(Map.unmodifiable(artifacts));
+    }
     index++;
 
-    lyrics = await runPass(
-      index: index,
-      system: SystemPrompts.clicheRewriteSystem(),
-      user:
-          'Rewrite for voice, rhyme, and anti-slop:\n\n$lyrics\n\nSCENE BANK:\n$scenesJson',
-      temperature: 0.75,
-      stripFences: true,
-    );
-    artifacts['cliche'] = lyrics;
+    if (index < startIdx) {
+      lyrics = artifacts['cliche'] ?? lyrics;
+      update(
+        index,
+        passes[index].copyWith(
+          status: PassStatus.done,
+          output: lyrics,
+          modelUsed: resolvedPrimary,
+        ),
+      );
+    } else {
+      final locksBlock = LineLockService.formatLocksPromptBlock(lockedLines);
+      final lockSuffix = locksBlock.isEmpty ? '' : '\n\n$locksBlock';
+      lyrics = await runPass(
+        index: index,
+        system: SystemPrompts.clicheRewriteSystem(),
+        user:
+            'Rewrite for voice, rhyme, and anti-slop:\n\n$lyrics\n\nSCENE BANK:\n$scenesJson$lockSuffix',
+        temperature: 0.75,
+        model: resolvedPrimary,
+        stripFences: true,
+      );
+      lyrics = LineLockService.restoreLockedLines(lyrics, lockedLines);
+      artifacts['cliche'] = lyrics;
+      onArtifacts?.call(Map.unmodifiable(artifacts));
+    }
     index++;
 
     // Optimize (JSON) — also owns structure/chorus normalization now.
     final optimizeIndex = index;
-    update(
-      optimizeIndex,
-      passes[optimizeIndex].copyWith(status: PassStatus.running, output: ''),
-    );
     var title = '';
     var notes = '';
-    try {
-      final optimized = await _client.chat(
-        system: SystemPrompts.sunoOptimizeSystem(),
-        user: 'Optimize for Suno delivery:\n\n$lyrics',
-        temperature: 0.5,
-        onToken: (accumulated) {
-          update(
-            optimizeIndex,
-            passes[optimizeIndex].copyWith(
-              status: PassStatus.running,
-              output: accumulated,
-            ),
-          );
-        },
-      );
-      artifacts['optimize_raw'] = optimized;
+    if (optimizeIndex < startIdx) {
+      final optimized = artifacts['optimize_raw'] ?? '';
       try {
         final map = extractJsonObject(optimized);
         lyrics = (map['lyrics'] as String?)?.trim().isNotEmpty == true
@@ -270,26 +421,103 @@ class LyricPipeline {
         title = (map['title'] as String?)?.trim() ?? '';
         notes = (map['notes'] as String?)?.trim() ?? '';
       } catch (_) {
-        lyrics = _stripFences(optimized);
+        if (optimized.trim().isNotEmpty) {
+          lyrics = _stripFences(optimized);
+        }
       }
       update(
         optimizeIndex,
-        passes[optimizeIndex].copyWith(status: PassStatus.done, output: lyrics),
+        passes[optimizeIndex].copyWith(
+          status: PassStatus.done,
+          output: lyrics,
+          modelUsed: resolvedPrimary,
+        ),
       );
-    } catch (e) {
+    } else {
+      cancelToken?.throwIfCancelled();
       update(
         optimizeIndex,
-        passes[optimizeIndex].copyWith(status: PassStatus.failed, error: '$e'),
+        passes[optimizeIndex].copyWith(
+          status: PassStatus.running,
+          output: '',
+          modelUsed: resolvedPrimary,
+        ),
       );
-      rethrow;
+      try {
+        final locksBlock = LineLockService.formatLocksPromptBlock(lockedLines);
+        final lockSuffix = locksBlock.isEmpty ? '' : '\n\n$locksBlock';
+        final optimized = await _client.chat(
+          system: SystemPrompts.sunoOptimizeSystem(),
+          user: 'Optimize for Suno delivery:$lockSuffix\n\n$lyrics',
+          temperature: 0.5,
+          model: resolvedPrimary,
+          cancelToken: cancelToken,
+          onToken: (accumulated) {
+            update(
+              optimizeIndex,
+              passes[optimizeIndex].copyWith(
+                status: PassStatus.running,
+                output: accumulated,
+                modelUsed: resolvedPrimary,
+              ),
+            );
+          },
+        );
+        artifacts['optimize_raw'] = optimized;
+        onArtifacts?.call(Map.unmodifiable(artifacts));
+        try {
+          final map = extractJsonObject(optimized);
+          lyrics = (map['lyrics'] as String?)?.trim().isNotEmpty == true
+              ? map['lyrics'] as String
+              : lyrics;
+          title = (map['title'] as String?)?.trim() ?? '';
+          notes = (map['notes'] as String?)?.trim() ?? '';
+        } catch (_) {
+          lyrics = _stripFences(optimized);
+        }
+        lyrics = LineLockService.restoreLockedLines(lyrics, lockedLines);
+        update(
+          optimizeIndex,
+          passes[optimizeIndex].copyWith(
+            status: PassStatus.done,
+            output: lyrics,
+            modelUsed: resolvedPrimary,
+          ),
+        );
+      } on PipelineCancelledException {
+        update(
+          optimizeIndex,
+          passes[optimizeIndex].copyWith(
+            status: PassStatus.cancelled,
+            error: 'Stopped',
+            modelUsed: resolvedPrimary,
+          ),
+        );
+        rethrow;
+      } catch (e) {
+        update(
+          optimizeIndex,
+          passes[optimizeIndex].copyWith(
+            status: PassStatus.failed,
+            error: '$e',
+            modelUsed: resolvedPrimary,
+          ),
+        );
+        rethrow;
+      }
     }
     index++;
 
     // Style
     final styleIndex = index;
+    cancelToken?.throwIfCancelled();
     update(
       styleIndex,
-      passes[styleIndex].copyWith(status: PassStatus.running, output: ''),
+      passes[styleIndex].copyWith(
+        status: PassStatus.running,
+        output: '',
+        modelUsed: resolvedFast,
+      ),
     );
     var style = genreSeed;
     var exclude = excludeSeed;
@@ -300,7 +528,7 @@ class LyricPipeline {
 Build Style + Exclude Styles for this song.
 
 $ideaBlock
-
+${idea.targetBpm != null ? '\nTARGET TEMPO CONSTRAINT: ${idea.targetBpm} BPM — include ${idea.targetBpm} BPM in the Style prompt.\n' : ''}
 GENRE STYLE SEED (refine, do not ignore genre-first ordering):
 $genreSeed
 
@@ -311,17 +539,21 @@ FINAL LYRICS (for mood/energy cues only — do NOT put story or section tags in 
 $lyrics
 ''',
         temperature: 0.6,
+        model: resolvedFast,
+        cancelToken: cancelToken,
         onToken: (accumulated) {
           update(
             styleIndex,
             passes[styleIndex].copyWith(
               status: PassStatus.running,
               output: accumulated,
+              modelUsed: resolvedFast,
             ),
           );
         },
       );
       artifacts['style_raw'] = styleRaw;
+      onArtifacts?.call(Map.unmodifiable(artifacts));
       try {
         final map = extractJsonObject(styleRaw);
         style = (map['style'] as String?)?.trim().isNotEmpty == true
@@ -340,12 +572,27 @@ $lyrics
         passes[styleIndex].copyWith(
           status: PassStatus.done,
           output: 'Style:\n$style\n\nExclude:\n$exclude',
+          modelUsed: resolvedFast,
         ),
       );
+    } on PipelineCancelledException {
+      update(
+        styleIndex,
+        passes[styleIndex].copyWith(
+          status: PassStatus.cancelled,
+          error: 'Stopped',
+          modelUsed: resolvedFast,
+        ),
+      );
+      rethrow;
     } catch (e) {
       update(
         styleIndex,
-        passes[styleIndex].copyWith(status: PassStatus.failed, error: '$e'),
+        passes[styleIndex].copyWith(
+          status: PassStatus.failed,
+          error: '$e',
+          modelUsed: resolvedFast,
+        ),
       );
       if (style.isEmpty) rethrow;
     }
@@ -364,6 +611,13 @@ $lyrics
   Future<GenerationResult> rescue({
     required LyricRescueInput input,
     PassProgressCallback? onProgress,
+    ArtifactsCallback? onArtifacts,
+    String? primaryModel,
+    String? fastModel,
+    String? resumeFromPassId,
+    Map<String, String>? existingArtifacts,
+    PipelineCancellationToken? cancelToken,
+    List<LockedLine> lockedLines = const [],
   }) async {
     if (!input.isValid) {
       throw ArgumentError(
@@ -371,7 +625,23 @@ $lyrics
       );
     }
 
+    final hasExplicitPrimary =
+        primaryModel != null && primaryModel.trim().isNotEmpty;
+    final resolvedPrimary = hasExplicitPrimary
+        ? primaryModel.trim()
+        : await _client.settings.getModel();
+    final resolvedFast = (fastModel != null && fastModel.trim().isNotEmpty)
+        ? fastModel.trim()
+        : (hasExplicitPrimary
+            ? resolvedPrimary
+            : await _client.settings.getEffectiveFastModel());
+
     var passes = initialRescuePasses();
+    final resumeIdx = resumeFromPassId == null
+        ? 0
+        : passes.indexWhere((p) => p.id == resumeFromPassId);
+    final startIdx = resumeIdx < 0 ? 0 : resumeIdx;
+
     void update(int index, PipelinePass pass) {
       passes = List<PipelinePass>.from(passes)..[index] = pass;
       onProgress?.call(List.unmodifiable(passes));
@@ -382,20 +652,32 @@ $lyrics
       required String system,
       required String user,
       required double temperature,
+      required String model,
       bool stripFences = false,
     }) async {
-      update(index, passes[index].copyWith(status: PassStatus.running, output: ''));
+      cancelToken?.throwIfCancelled();
+      update(
+        index,
+        passes[index].copyWith(
+          status: PassStatus.running,
+          output: '',
+          modelUsed: model,
+        ),
+      );
       try {
         final raw = await _client.chat(
           system: system,
           user: user,
           temperature: temperature,
+          model: model,
+          cancelToken: cancelToken,
           onToken: (accumulated) {
             update(
               index,
               passes[index].copyWith(
                 status: PassStatus.running,
                 output: accumulated,
+                modelUsed: model,
               ),
             );
           },
@@ -403,19 +685,37 @@ $lyrics
         final text = stripFences ? _stripFences(raw) : raw;
         update(
           index,
-          passes[index].copyWith(status: PassStatus.done, output: text),
+          passes[index].copyWith(
+            status: PassStatus.done,
+            output: text,
+            modelUsed: model,
+          ),
         );
         return text;
+      } on PipelineCancelledException {
+        update(
+          index,
+          passes[index].copyWith(
+            status: PassStatus.cancelled,
+            error: 'Stopped',
+            modelUsed: model,
+          ),
+        );
+        rethrow;
       } catch (e) {
         update(
           index,
-          passes[index].copyWith(status: PassStatus.failed, error: '$e'),
+          passes[index].copyWith(
+            status: PassStatus.failed,
+            error: '$e',
+            modelUsed: model,
+          ),
         );
         rethrow;
       }
     }
 
-    final artifacts = <String, String>{};
+    final artifacts = Map<String, String>.from(existingArtifacts ?? const {});
     final block = input.toPromptBlock();
     final constraints = input.constraintsPromptBlock();
     artifacts['rescue_constraints'] = constraints;
@@ -423,13 +723,28 @@ $lyrics
         input.activeConstraintLabels.join(' · ');
     var index = 0;
 
-    final diagnoseRaw = await runPass(
-      index: index,
-      system: SystemPrompts.rescueDiagnoseSystem(),
-      user: block,
-      temperature: 0.4,
-    );
-    artifacts['diagnose'] = diagnoseRaw;
+    final String diagnoseRaw;
+    if (index < startIdx) {
+      diagnoseRaw = artifacts['diagnose'] ?? '';
+      update(
+        index,
+        passes[index].copyWith(
+          status: PassStatus.done,
+          output: diagnoseRaw,
+          modelUsed: resolvedFast,
+        ),
+      );
+    } else {
+      diagnoseRaw = await runPass(
+        index: index,
+        system: SystemPrompts.rescueDiagnoseSystem(),
+        user: block,
+        temperature: 0.4,
+        model: resolvedFast,
+      );
+      artifacts['diagnose'] = diagnoseRaw;
+      onArtifacts?.call(Map.unmodifiable(artifacts));
+    }
     var keepHints = '';
     var fixHints = '';
     try {
@@ -437,20 +752,40 @@ $lyrics
       final keep = map['keep'];
       final fix = map['fix'];
       if (keep is List) {
-        keepHints = keep.map((e) => '$e').where((e) => e.trim().isNotEmpty).join('; ');
+        keepHints = keep
+            .map((e) => '$e')
+            .where((e) => e.trim().isNotEmpty)
+            .join('; ');
       }
       if (fix is List) {
-        fixHints = fix.map((e) => '$e').where((e) => e.trim().isNotEmpty).join('; ');
+        fixHints = fix
+            .map((e) => '$e')
+            .where((e) => e.trim().isNotEmpty)
+            .join('; ');
       }
       final summary = '${map['summary'] ?? ''}'.trim();
       if (summary.isNotEmpty) artifacts['diagnose_summary'] = summary;
     } catch (_) {}
     index++;
 
-    var lyrics = await runPass(
-      index: index,
-      system: SystemPrompts.rescueRewriteSystem(),
-      user: '''
+    var lyrics = '';
+    if (index < startIdx) {
+      lyrics = artifacts['rewrite'] ?? '';
+      update(
+        index,
+        passes[index].copyWith(
+          status: PassStatus.done,
+          output: lyrics,
+          modelUsed: resolvedPrimary,
+        ),
+      );
+    } else {
+      final locksBlock = LineLockService.formatLocksPromptBlock(lockedLines);
+      final lockSection = locksBlock.isEmpty ? '' : '\n$locksBlock\n';
+      lyrics = await runPass(
+        index: index,
+        system: SystemPrompts.rescueRewriteSystem(),
+        user: '''
 $block
 
 DIAGNOSIS (honor KEEP; fix FIX):
@@ -458,64 +793,60 @@ $diagnoseRaw
 
 KEEP HINTS: ${keepHints.isEmpty ? '(none parsed)' : keepHints}
 FIX HINTS: ${fixHints.isEmpty ? '(none parsed)' : fixHints}
-
+$lockSection
 Rewrite the full lyrics now.
 ''',
-      temperature: 0.75,
-      stripFences: true,
-    );
-    artifacts['rewrite'] = lyrics;
+        temperature: 0.75,
+        model: resolvedPrimary,
+        stripFences: true,
+      );
+      lyrics = LineLockService.restoreLockedLines(lyrics, lockedLines);
+      artifacts['rewrite'] = lyrics;
+      onArtifacts?.call(Map.unmodifiable(artifacts));
+    }
     index++;
 
-    lyrics = await runPass(
-      index: index,
-      system: SystemPrompts.clicheRewriteSystem(),
-      user: '''
+    if (index < startIdx) {
+      lyrics = artifacts['cliche'] ?? lyrics;
+      update(
+        index,
+        passes[index].copyWith(
+          status: PassStatus.done,
+          output: lyrics,
+          modelUsed: resolvedPrimary,
+        ),
+      );
+    } else {
+      final locksBlock = LineLockService.formatLocksPromptBlock(lockedLines);
+      final lockSection = locksBlock.isEmpty ? '' : '\n$locksBlock\n';
+      lyrics = await runPass(
+        index: index,
+        system: SystemPrompts.clicheRewriteSystem(),
+        user: '''
 Anti-slop polish for a RESCUED song (keep identity + creator intent):
 
 $constraints
-
+$lockSection
 CREATOR NOTES: ${input.creatorNotes.trim().isEmpty ? '(none)' : input.creatorNotes.trim()}
 
 CURRENT LYRICS:
 $lyrics
 ''',
-      temperature: 0.7,
-      stripFences: true,
-    );
-    artifacts['cliche'] = lyrics;
+        temperature: 0.7,
+        model: resolvedPrimary,
+        stripFences: true,
+      );
+      lyrics = LineLockService.restoreLockedLines(lyrics, lockedLines);
+      artifacts['cliche'] = lyrics;
+      onArtifacts?.call(Map.unmodifiable(artifacts));
+    }
     index++;
 
     final optimizeIndex = index;
-    update(
-      optimizeIndex,
-      passes[optimizeIndex].copyWith(status: PassStatus.running, output: ''),
-    );
     var title = input.title.trim();
     var notes = '';
-    try {
-      final optimized = await _client.chat(
-        system: SystemPrompts.sunoOptimizeSystem(),
-        user: '''
-Optimize rescued lyrics for Suno delivery.
-
-$constraints
-
-LYRICS:
-$lyrics
-''',
-        temperature: 0.5,
-        onToken: (accumulated) {
-          update(
-            optimizeIndex,
-            passes[optimizeIndex].copyWith(
-              status: PassStatus.running,
-              output: accumulated,
-            ),
-          );
-        },
-      );
-      artifacts['optimize_raw'] = optimized;
+    if (optimizeIndex < startIdx) {
+      final optimized = artifacts['optimize_raw'] ?? '';
       try {
         final map = extractJsonObject(optimized);
         lyrics = (map['lyrics'] as String?)?.trim().isNotEmpty == true
@@ -525,25 +856,110 @@ $lyrics
         if (t.isNotEmpty) title = t;
         notes = (map['notes'] as String?)?.trim() ?? '';
       } catch (_) {
-        lyrics = _stripFences(optimized);
+        if (optimized.trim().isNotEmpty) {
+          lyrics = _stripFences(optimized);
+        }
       }
       update(
         optimizeIndex,
-        passes[optimizeIndex].copyWith(status: PassStatus.done, output: lyrics),
+        passes[optimizeIndex].copyWith(
+          status: PassStatus.done,
+          output: lyrics,
+          modelUsed: resolvedPrimary,
+        ),
       );
-    } catch (e) {
+    } else {
+      cancelToken?.throwIfCancelled();
       update(
         optimizeIndex,
-        passes[optimizeIndex].copyWith(status: PassStatus.failed, error: '$e'),
+        passes[optimizeIndex].copyWith(
+          status: PassStatus.running,
+          output: '',
+          modelUsed: resolvedPrimary,
+        ),
       );
-      rethrow;
+      try {
+        final locksBlock = LineLockService.formatLocksPromptBlock(lockedLines);
+        final lockSection = locksBlock.isEmpty ? '' : '\n$locksBlock\n';
+        final optimized = await _client.chat(
+          system: SystemPrompts.sunoOptimizeSystem(),
+          user: '''
+Optimize rescued lyrics for Suno delivery.
+
+$constraints
+$lockSection
+LYRICS:
+$lyrics
+''',
+          temperature: 0.5,
+          model: resolvedPrimary,
+          cancelToken: cancelToken,
+          onToken: (accumulated) {
+            update(
+              optimizeIndex,
+              passes[optimizeIndex].copyWith(
+                status: PassStatus.running,
+                output: accumulated,
+                modelUsed: resolvedPrimary,
+              ),
+            );
+          },
+        );
+        artifacts['optimize_raw'] = optimized;
+        onArtifacts?.call(Map.unmodifiable(artifacts));
+        try {
+          final map = extractJsonObject(optimized);
+          lyrics = (map['lyrics'] as String?)?.trim().isNotEmpty == true
+              ? map['lyrics'] as String
+              : lyrics;
+          final t = (map['title'] as String?)?.trim() ?? '';
+          if (t.isNotEmpty) title = t;
+          notes = (map['notes'] as String?)?.trim() ?? '';
+        } catch (_) {
+          lyrics = _stripFences(optimized);
+        }
+        lyrics = LineLockService.restoreLockedLines(lyrics, lockedLines);
+        update(
+          optimizeIndex,
+          passes[optimizeIndex].copyWith(
+            status: PassStatus.done,
+            output: lyrics,
+            modelUsed: resolvedPrimary,
+          ),
+        );
+      } on PipelineCancelledException {
+        update(
+          optimizeIndex,
+          passes[optimizeIndex].copyWith(
+            status: PassStatus.cancelled,
+            error: 'Stopped',
+            modelUsed: resolvedPrimary,
+          ),
+        );
+        rethrow;
+      } catch (e) {
+        update(
+          optimizeIndex,
+          passes[optimizeIndex].copyWith(
+            status: PassStatus.failed,
+            error: '$e',
+            modelUsed: resolvedPrimary,
+          ),
+        );
+        rethrow;
+      }
     }
     index++;
 
     final styleIndex = index;
+    cancelToken?.throwIfCancelled();
     update(
       styleIndex,
-      passes[styleIndex].copyWith(status: PassStatus.running, output: ''),
+      passes[styleIndex].copyWith(
+        status: PassStatus.running,
+        output: '',
+        modelUsed: resolvedFast,
+      ),
     );
     var style = input.stylePrompt.trim();
     var exclude = input.excludeStyles.trim();
@@ -554,22 +970,26 @@ $lyrics
 Remaster Style + Exclude for paste-back into Suno (remix / cover / reuse).
 
 $block
-
+${input.targetBpm != null ? '\nTARGET TEMPO CONSTRAINT: ${input.targetBpm} BPM — include ${input.targetBpm} BPM in the Style prompt.\n' : ''}
 RESCUED LYRICS (energy cues only — do not put story in Style):
 $lyrics
 ''',
         temperature: 0.55,
+        model: resolvedFast,
+        cancelToken: cancelToken,
         onToken: (accumulated) {
           update(
             styleIndex,
             passes[styleIndex].copyWith(
               status: PassStatus.running,
               output: accumulated,
+              modelUsed: resolvedFast,
             ),
           );
         },
       );
       artifacts['style_raw'] = styleRaw;
+      onArtifacts?.call(Map.unmodifiable(artifacts));
       try {
         final map = extractJsonObject(styleRaw);
         style = (map['style'] as String?)?.trim().isNotEmpty == true
@@ -590,12 +1010,27 @@ $lyrics
         passes[styleIndex].copyWith(
           status: PassStatus.done,
           output: 'Style:\n$style\n\nExclude:\n$exclude',
+          modelUsed: resolvedFast,
         ),
       );
+    } on PipelineCancelledException {
+      update(
+        styleIndex,
+        passes[styleIndex].copyWith(
+          status: PassStatus.cancelled,
+          error: 'Stopped',
+          modelUsed: resolvedFast,
+        ),
+      );
+      rethrow;
     } catch (e) {
       update(
         styleIndex,
-        passes[styleIndex].copyWith(status: PassStatus.failed, error: '$e'),
+        passes[styleIndex].copyWith(
+          status: PassStatus.failed,
+          error: '$e',
+          modelUsed: resolvedFast,
+        ),
       );
       if (style.isEmpty) rethrow;
     }
@@ -767,29 +1202,42 @@ $lyrics
 
   Future<String> makeMoreSpecific(
     String lyrics, {
+    List<LockedLine> lockedLines = const [],
+    String? feedbackContext,
     TokenCallback? onToken,
   }) async {
+    final locksBlock = LineLockService.formatLocksPromptBlock(lockedLines);
+    final fb = feedbackContext?.trim() ?? '';
+    final sections = <String>[
+      if (locksBlock.isNotEmpty) locksBlock,
+      if (fb.isNotEmpty) fb,
+      if (locksBlock.isNotEmpty || fb.isNotEmpty) 'LYRICS:\n$lyrics' else lyrics,
+    ];
+    final user = sections.join('\n\n');
     final out = await _client.chat(
       system: SystemPrompts.makeMoreSpecificSystem(),
-      user: lyrics,
+      user: user,
       temperature: 0.75,
       onToken: onToken,
     );
-    return _stripFences(out);
+    return LineLockService.restoreLockedLines(_stripFences(out), lockedLines);
   }
 
   Future<String> regenerateSection({
     required String lyrics,
     required String sectionTag,
+    List<LockedLine> lockedLines = const [],
     TokenCallback? onToken,
   }) async {
+    final locksBlock = LineLockService.formatLocksPromptBlock(lockedLines);
+    final user = locksBlock.isEmpty ? lyrics : '$locksBlock\n\nLYRICS:\n$lyrics';
     final out = await _client.chat(
       system: SystemPrompts.regenerateSectionSystem(sectionTag),
-      user: lyrics,
+      user: user,
       temperature: 0.8,
       onToken: onToken,
     );
-    return _stripFences(out);
+    return LineLockService.restoreLockedLines(_stripFences(out), lockedLines);
   }
 
   Future<String> refineChat({
