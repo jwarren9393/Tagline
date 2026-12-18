@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
 
+import '../providers/generation_provider.dart';
+import '../providers/settings_provider.dart';
 import '../services/app_paths.dart';
+import '../services/export_service.dart';
 import '../theme/app_theme.dart';
 import 'api_settings_screen.dart';
 
@@ -44,10 +48,136 @@ class SettingsHubScreen extends StatelessWidget {
                   'Lives on New Idea — MB + Genius + Deezer BPM → abstract formula, never a copy',
               enabled: false,
             ),
+            const SizedBox(height: 10),
+            const _UniversalBackupCard(),
             if (AppPaths.isInitialized) ...[
               const SizedBox(height: 10),
               _DataFolderTile(path: AppPaths.instance.root.path),
             ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _UniversalBackupCard extends StatelessWidget {
+  const _UniversalBackupCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final gen = context.read<GenerationProvider>();
+    final settings = context.read<SettingsProvider>();
+
+    return Material(
+      color: AppColors.inkElevated,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppColors.line),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(Icons.sync_alt, color: AppColors.amber),
+                SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Universal backup',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 16,
+                          color: AppColors.text,
+                        ),
+                      ),
+                      SizedBox(height: 4),
+                      Text(
+                        'One file with all settings, model selections, favorites, API key, and sessions to align devices.',
+                        style: TextStyle(
+                          color: AppColors.textMuted,
+                          fontSize: 13,
+                          height: 1.35,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                Builder(
+                  builder: (btnContext) => FilledButton.tonalIcon(
+                    onPressed: () async {
+                      try {
+                        final outcome = await gen.exportUniversalBackup(
+                          settings,
+                          sharePositionOrigin:
+                              shareOriginFromContext(btnContext),
+                        );
+                        if (!btnContext.mounted || outcome.isCancelled) return;
+                        ScaffoldMessenger.of(btnContext).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              outcome.kind == ShareOutcomeKind.saved
+                                  ? 'Universal backup saved to ${outcome.path}'
+                                  : 'Universal backup ready to send',
+                            ),
+                          ),
+                        );
+                      } catch (e) {
+                        if (!btnContext.mounted) return;
+                        ScaffoldMessenger.of(btnContext).showSnackBar(
+                          SnackBar(
+                            content: Text('$e'),
+                            backgroundColor: AppColors.danger,
+                          ),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.file_upload_outlined, size: 18),
+                    label: const Text('Export all'),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    try {
+                      final outcome = await gen.importUniversalBackup(settings);
+                      if (!context.mounted || outcome.cancelled) return;
+                      final parts = <String>[
+                        if (outcome.restoredSettings) 'settings',
+                        '${outcome.sessionCount} session${outcome.sessionCount == 1 ? '' : 's'}',
+                      ];
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('Restored ${parts.join(' and ')}'),
+                        ),
+                      );
+                    } catch (e) {
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text('$e'),
+                          backgroundColor: AppColors.danger,
+                        ),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.file_download_outlined, size: 18),
+                  label: const Text('Import all'),
+                ),
+              ],
+            ),
           ],
         ),
       ),

@@ -67,6 +67,15 @@ class SecureSettings {
     );
   }
 
+  Future<Map<String, dynamic>> exportRawSettings() => _readSettings();
+
+  Future<void> restoreRawSettings(Map<String, dynamic> incoming) async {
+    if (incoming.isEmpty) return;
+    final current = await _readSettings();
+    current.addAll(incoming);
+    await _writeSettings(current);
+  }
+
   Future<String?> getApiKey() async {
     final file = await _apiKeyFile();
     if (!await file.exists()) return null;

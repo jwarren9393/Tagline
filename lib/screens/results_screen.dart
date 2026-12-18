@@ -9,6 +9,7 @@ import '../theme/app_theme.dart';
 import '../widgets/eval_panel.dart';
 import '../widgets/feedback_panel.dart';
 import '../widgets/output_panel.dart';
+import 'history_screen.dart';
 
 class ResultsScreen extends StatefulWidget {
   const ResultsScreen({super.key});
@@ -33,7 +34,59 @@ class _ResultsScreenState extends State<ResultsScreen> {
     final gen = context.watch<GenerationProvider>();
     final result = gen.result;
     if (result == null) {
-      return const Center(child: Text('No result'));
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.library_music_outlined,
+                  size: 42,
+                  color: AppColors.textMuted,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'No session open',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Open a previous song from History or generate a new one to work on it here.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: AppColors.textMuted, height: 1.4),
+                ),
+                const SizedBox(height: 18),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  alignment: WrapAlignment.center,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => const HistoryScreen(),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.history),
+                      label: const Text('Open History'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: gen.showGenerateMode,
+                      icon: const Icon(Icons.auto_awesome),
+                      label: const Text('New song'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
     }
 
     final wide = MediaQuery.sizeOf(context).width >= 1000;
@@ -261,7 +314,7 @@ class _ResultsScreenState extends State<ResultsScreen> {
                 onPressed: gen.busy ? null : () => gen.usePromptAsNewIdea(),
                 icon: const Icon(Icons.edit_note, size: 18),
                 label: Text(
-                  isRescue ? 'Edit rescue paste' : 'Edit as new idea',
+                  isRescue ? 'Copy to Lyric Rescue' : 'Copy to New song',
                 ),
               ),
             ],
@@ -347,14 +400,10 @@ class _ResultsScreenState extends State<ResultsScreen> {
           child: Row(
             children: [
               TextButton.icon(
-                onPressed: () => gen.backToIdea(),
-                icon: const Icon(Icons.arrow_back),
-                label: Text(gen.idea.isRescue ? 'Rescue' : 'Idea'),
-              ),
-              TextButton(
-                onPressed: gen.usePromptAsNewIdea,
-                child: Text(
-                  gen.idea.isRescue ? 'Edit paste' : 'New from prompt',
+                onPressed: gen.busy ? null : gen.usePromptAsNewIdea,
+                icon: const Icon(Icons.copy_outlined, size: 18),
+                label: Text(
+                  gen.idea.isRescue ? 'Copy to Rescue' : 'Copy to New song',
                 ),
               ),
               const Spacer(),

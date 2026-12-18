@@ -61,4 +61,29 @@ void main() {
       throwsA(isA<ExportException>()),
     );
   });
+
+  test('round-trips a universal backup with settings, apiKey, and sessions', () {
+    final raw = export.encodeUniversalBackup(
+      settings: const {
+        'nanogpt_model': 'anthropic/claude-sonnet-5.5',
+        'nanogpt_use_subscription': false,
+        'tagline_favorite_genres': ['indie_folk'],
+      },
+      sessions: [sample(id: 'u1')],
+      apiKey: 'sk-test-123',
+    );
+    final parsed = export.parseUniversalBackup(raw);
+    expect(parsed.apiKey, 'sk-test-123');
+    expect(parsed.settings['nanogpt_model'], 'anthropic/claude-sonnet-5.5');
+    expect(parsed.settings['nanogpt_use_subscription'], false);
+    expect(parsed.sessions.map((s) => s.id).toList(), ['u1']);
+  });
+
+  test('universal backup parser also accepts history-only files', () {
+    final raw = export.encodeHistoryFile([sample(id: 'h1')]);
+    final parsed = export.parseUniversalBackup(raw);
+    expect(parsed.settings, isEmpty);
+    expect(parsed.apiKey, isNull);
+    expect(parsed.sessions.map((s) => s.id).toList(), ['h1']);
+  });
 }

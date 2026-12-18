@@ -34,7 +34,7 @@ lib/
     syllable_analyzer.dart, cliche_detector.dart, secure_settings.dart
   providers/generation_provider.dart  # AppView: idea | rescue | generating | results
   screens/
-    home_shell.dart           # SafeArea + New song / Lyric Rescue switcher
+    home_shell.dart           # SafeArea + New song / Lyric Rescue / Session switcher
     idea_intake_screen.dart  # genre/mood favorite pickers + growing fields
     lyric_rescue_screen.dart # paste existing Suno lyrics/style → remaster
     generating_screen.dart, results_screen.dart, history_screen.dart
@@ -94,7 +94,12 @@ lib/
 - Craft prompts include stronger few-shots (tight soul/scene verses + concrete choruses) and expanded AI-pastiche cliché families (phoenix stacks, workshop filler, midnight-city mood boards).
 - Model shortlist (also in Settings chips): sub `deepseek/deepseek-v4-pro`, `z-ai/glm-5.3`, `meta-llama/llama-4-maverick`; PAYG quality `anthropic/claude-sonnet-5.5`, `anthropic/claude-opus-5.5`.
 
-## Recent agent action (2026-12-08)
+## Recent agent action (2026-12-18)
+
+- **Isolated New song / Lyric Rescue / Session tabs.** Separated `_newIdea`, `_rescueIdea`, and `_sessionIdea` in `GenerationProvider` so opening a session from History never populates the `New song` or `Lyric Rescue` tabs. Added a dedicated `Session` tab to `HomeShell` (`New song | Lyric Rescue | Session`) and `Clear` buttons on both intake screens.
+- **Export RenderBox fix & Universal backup.** Fixed `shareOriginFromContext` in `export_service.dart` so `SliverList` contexts don't throw `RenderSliverList is not a subtype of RenderBox?`. Added `tagline.backup` universal backup export/import in `SettingsHubScreen` (settings, model selection, favorites, API key, and all sessions).
+
+## Previous agent action (2026-12-08)
 
 - **Public-repo hardening.** Untracked Android release keystore + `key.properties` (kept locally outside git); removed force-track overrides from `android/.gitignore`. Scrubbed machine-specific migration notes from this file. Hardened root `.gitignore` for `.env*`, `userdata/`, backup dumps, and common tooling dirs.
 

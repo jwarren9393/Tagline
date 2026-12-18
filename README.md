@@ -21,7 +21,8 @@ Songwriters and producers who use Suno and want lyrics that actually sing: concr
 - **A/B test** lyric variants (standard vs voice/substance); keeps the higher eval score
 - **Suno feedback loop** — note what rushed/worked after generating in Suno; feeds Refine
 - **Export** — copy full pack or share `.txt` (Style + Exclude + Lyrics + original prompt)
-- **History** — auto-save, pin, search, tags, reopen, reuse prompt; portable `.tagline.json` import/export
+- **History & Session tab** — auto-save, pin, search, tags, reopen into a dedicated **Session** tab (without overwriting **New song**), reuse prompt; portable `.tagline.json` import/export
+- **Universal backup** — export/import one `.tagline.json` file with all settings, model selections, favorites, API key, and sessions to keep devices aligned
 - **Mobile-friendly layout** — clears system nav/gesture bar; page scrolls from inside text fields
 - **Genre templates**, section regen, refinement chat
 - **Anima-style API & connection** — live model catalog, credits sheet, favorites, subscription toggle
@@ -110,7 +111,7 @@ flutter build apk --release
 6. On results, your **prompt** stays editable — regenerate from it or “Edit as new idea.”
 7. Check **Prompt eval**; optionally run **LLM judge** or **A/B test**.
 8. **Copy pack** / **Share** into Suno (desktop saves a `.txt`; Android opens the share sheet with the pack file). Afterward fill **Suno feedback** so Refine can target real delivery issues.
-9. **Export session** / History **Import** / **Export all** move sessions as `.tagline.json` between desktop and Android (upsert by id).
+9. **Export session** / History **Import** / **Export all** move sessions as `.tagline.json` between desktop and Android (upsert by id), or use **Settings → Universal backup** to sync all settings, model selections, favorites, API key, and sessions in one file.
 10. History supports search, tags, and **reuse prompt**.
 
 ## Project docs

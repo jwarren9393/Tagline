@@ -75,7 +75,7 @@ lib/
     syllable_analyzer.dart, cliche_detector.dart, secure_settings.dart
   providers/settings_provider.dart, generation_provider.dart
   screens/
-    home_shell.dart                    # New song / Lyric Rescue segmented switcher
+    home_shell.dart                    # New song / Lyric Rescue / Session segmented switcher
     idea_intake_screen.dart, lyric_rescue_screen.dart
     generating_screen.dart, results_screen.dart, history_screen.dart
     settings_hub_screen.dart, api_settings_screen.dart
@@ -93,7 +93,7 @@ lib/
 | `generating` | `GeneratingScreen` | Per-pass progress list (generate or rescue) |
 | `results` | `ResultsScreen` | Lyrics / Style / Exclude + tools + refine chat |
 
-Home intake shows a **New song / Lyric Rescue** segmented control. Settings is a pushed hub (`SettingsHubScreen` → `ApiSettingsScreen`), not an `AppView`.
+Home shows a **New song / Lyric Rescue / Session** segmented control (`_newIdea`, `_rescueIdea`, and `_sessionIdea` stay isolated in `GenerationProvider`, so opening a session from History loads into **Session** without overwriting **New song**). Settings is a pushed hub (`SettingsHubScreen` → `ApiSettingsScreen`), not an `AppView`.
 
 **Inspiration DNA** (idea intake): artist / song / optional paste → MusicBrainz tags + Genius ephemeral lyrics analysis + Deezer BPM/duration/gain → NanoGPT abstract formula. Genius lyrics are analysis-only and must not appear in Style/Lyrics outputs. Each enrichment source only attaches on a real match (miss > wrong song). Measured Deezer audio seeds Style (BPM may be half-timed for ballads).
 
@@ -312,7 +312,7 @@ Prefer unit tests for pipeline helpers (`syllable_analyzer_test.dart`, idea prom
 - Cap: 200 sessions (drops oldest unpinned first)
 - Auto-upsert after successful generate and after tools that change lyrics; manual **Save** on results screen
 - UI: `HistoryScreen` (open / pin / delete / import / export)
-- Portable transfer: `ExportService` writes `.tagline.json` envelopes (`tagline.session` / `tagline.history`); import upserts by id via `HistoryStore.upsertAll`
+- Portable transfer: `ExportService` writes `.tagline.json` envelopes (`tagline.session` / `tagline.history` / `tagline.backup`); session/history import upserts by id via `HistoryStore.upsertAll`, and universal backup (`tagline.backup`) in **Settings** also exports/restores `settings.json` (model, subscription flag, favorites) and `api_key.txt`.
 - Suno pack share: file-only on mobile (`share_plus` freezes if `text` + `files` are both set); desktop uses `FilePicker.saveFile`
 
 ## 13. Streaming
@@ -400,12 +400,12 @@ Settings screen rebuilt to match Anima’s NanoGPT connection UX (Tagline theme)
 ## 20. Current implementation snapshot
 
 As of portable userdata **1.0.1+3** + Inspiration DNA + Lyric Rescue:
-- Home modes: **New song** and **Lyric Rescue** (segmented switcher)
+- Home modes: **New song**, **Lyric Rescue**, and **Session** (isolated segmented switcher)
 - Inspiration DNA: MusicBrainz + Genius + Deezer (strict title match) → abstract formula + measured audio baseline
 - Lyric Rescue: diagnose → rewrite → anti-slop → optimize → style remaster; sessions tagged `rescue`; toggles for preserve structure / tighten verses / rewrite chorus
 - SafeArea / scroll-from-field fixes
 - Prompt visibility + regenerate / new-idea / history reuse (mode-aware)
-- Export/share (Suno pack + portable `.tagline.json` session/history), Suno feedback, history search+tags, LLM judge, A/B
+- Export/share (Suno pack + portable `.tagline.json` session/history + Settings **Universal backup** `tagline.backup`), Suno feedback, history search+tags, LLM judge, A/B
 - Live NanoGPT catalog / credits / favorites settings (Anima-parity UX)
 - Portable `userdata/` (Windows exe-dir; Android external files when possible) + Settings Data folder tile
 - Prior: streaming, history persistence, local eval, multi-pass, expanded genre/mood favorites

@@ -346,15 +346,27 @@ class _IdeaIntakeScreenState extends State<IdeaIntakeScreen> {
           ),
         ],
         const SizedBox(height: 20),
-        FilledButton.icon(
-          onPressed: gen.busy
-              ? null
-              : () {
-                  _sync(gen);
-                  gen.generate();
-                },
-          icon: const Icon(Icons.auto_awesome),
-          label: const Text('Generate Suno-ready output'),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            FilledButton.icon(
+              onPressed: gen.busy
+                  ? null
+                  : () {
+                      _sync(gen);
+                      gen.generate();
+                    },
+              icon: const Icon(Icons.auto_awesome),
+              label: const Text('Generate Suno-ready output'),
+            ),
+            OutlinedButton.icon(
+              onPressed: gen.busy ? null : gen.clearNewIdea,
+              icon: const Icon(Icons.clear_all, size: 18),
+              label: const Text('Clear'),
+            ),
+          ],
         ),
       ],
     );

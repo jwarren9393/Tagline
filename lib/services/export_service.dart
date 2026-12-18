@@ -20,6 +20,8 @@ class ExportService {
   static const sessionVersion = 1;
   static const historyFormat = 'tagline.history';
   static const historyVersion = 1;
+  static const backupFormat = 'tagline.backup';
+  static const backupVersion = 1;
 
   String buildPack({
     required SongIdea idea,
@@ -137,6 +139,71 @@ class ExportService {
   String encodeHistoryFile(List<GenerationSession> sessions) =>
       const JsonEncoder.withIndent('  ').convert(historyEnvelope(sessions));
 
+  Map<String, dynamic> universalBackupEnvelope({
+    required Map<String, dynamic> settings,
+    required List<GenerationSession> sessions,
+    String? apiKey,
+  }) =>
+      {
+        'format': backupFormat,
+        'version': backupVersion,
+        'exportedAt': DateTime.now().toUtc().toIso8601String(),
+        'settings': settings,
+        if (apiKey != null && apiKey.trim().isNotEmpty) 'apiKey': apiKey.trim(),
+        'sessions': sessions.map((s) => s.toJson()).toList(),
+      };
+
+  String encodeUniversalBackup({
+    required Map<String, dynamic> settings,
+    required List<GenerationSession> sessions,
+    String? apiKey,
+  }) =>
+      const JsonEncoder.withIndent('  ').convert(
+        universalBackupEnvelope(
+          settings: settings,
+          sessions: sessions,
+          apiKey: apiKey,
+        ),
+      );
+
+  /// Parse a universal backup file (or fall back to session/history files).
+  UniversalBackupData parseUniversalBackup(String raw) {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) {
+      throw const ExportException('Not a Tagline backup file.');
+    }
+    final map = Map<String, dynamic>.from(decoded);
+    final format = '${map['format'] ?? ''}'.trim();
+
+    if (format == backupFormat || map.containsKey('settings')) {
+      final settingsRaw = map['settings'];
+      final settings = settingsRaw is Map
+          ? Map<String, dynamic>.from(settingsRaw)
+          : <String, dynamic>{};
+      final apiKeyRaw = map['apiKey'];
+      final apiKey =
+          apiKeyRaw is String && apiKeyRaw.trim().isNotEmpty ? apiKeyRaw.trim() : null;
+      final sessionsRaw = map['sessions'];
+      final sessions = sessionsRaw is List
+          ? sessionsRaw
+              .whereType<Map>()
+              .map((e) => GenerationSession.fromJson(Map<String, dynamic>.from(e)))
+              .toList()
+          : <GenerationSession>[];
+      return UniversalBackupData(
+        settings: settings,
+        sessions: sessions,
+        apiKey: apiKey,
+      );
+    }
+
+    // Also allow importing session/history files into the universal importer.
+    return UniversalBackupData(
+      settings: const {},
+      sessions: parseImport(raw),
+    );
+  }
+
   /// Parse a Tagline session or history backup file into sessions.
   List<GenerationSession> parseImport(String raw) {
     final decoded = jsonDecode(raw);
@@ -247,6 +314,46 @@ class ExportService {
     }
   }
 
+  Future<ShareOutcome> exportUniversalBackupFile({
+    required Map<String, dynamic> settings,
+    required List<GenerationSession> sessions,
+    String? apiKey,
+    Rect? sharePositionOrigin,
+  }) async {
+    final json = encodeUniversalBackup(
+      settings: settings,
+      sessions: sessions,
+      apiKey: apiKey,
+    );
+    const fileName = 'tagline_universal_backup.tagline.json';
+    final bytes = Uint8List.fromList(utf8.encode(json));
+
+    if (_preferSaveDialog) {
+      final uri = await FilePicker.saveFile(
+        dialogTitle: 'Export Tagline universal backup',
+        fileName: fileName,
+        bytes: bytes,
+        mimeType: 'application/json',
+      );
+      if (uri == null) return ShareOutcome.cancelled;
+      return ShareOutcome.saved(uri.toString());
+    }
+
+    final file = await _writeTempFile(fileName: fileName, contents: json);
+    try {
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path, mimeType: 'application/json')],
+          subject: 'Tagline universal backup (${sessions.length} sessions)',
+          sharePositionOrigin: sharePositionOrigin,
+        ),
+      );
+      return ShareOutcome.shared;
+    } catch (e) {
+      throw ExportException('Could not export universal backup: $e');
+    }
+  }
+
   /// Opens a file picker and returns parsed sessions (empty if cancelled).
   Future<List<GenerationSession>> pickAndParseImport() async {
     final files = await FilePicker.pickFiles(
@@ -260,6 +367,21 @@ class ExportService {
     final bytes = await file.readAsBytes();
     final raw = utf8.decode(bytes);
     return parseImport(raw);
+  }
+
+  /// Opens a file picker and parses a universal backup (null if cancelled).
+  Future<UniversalBackupData?> pickAndParseUniversalBackup() async {
+    final files = await FilePicker.pickFiles(
+      dialogTitle: 'Import Tagline universal backup',
+      type: FileType.custom,
+      allowedExtensions: const ['json'],
+    );
+    if (files.isEmpty) return null;
+
+    final file = files.single;
+    final bytes = await file.readAsBytes();
+    final raw = utf8.decode(bytes);
+    return parseUniversalBackup(raw);
   }
 
   bool get _preferSaveDialog =>
@@ -310,10 +432,22 @@ class ExportException implements Exception {
   String toString() => message;
 }
 
+class UniversalBackupData {
+  const UniversalBackupData({
+    required this.settings,
+    required this.sessions,
+    this.apiKey,
+  });
+
+  final Map<String, dynamic> settings;
+  final List<GenerationSession> sessions;
+  final String? apiKey;
+}
+
 /// Helper for share sheet positioning (tablets / desktop popovers).
 Rect? shareOriginFromContext(BuildContext context) {
-  final box = context.findRenderObject() as RenderBox?;
-  if (box == null || !box.hasSize) return null;
-  final origin = box.localToGlobal(Offset.zero);
-  return origin & box.size;
+  final ro = context.findRenderObject();
+  if (ro is! RenderBox || !ro.hasSize) return null;
+  final origin = ro.localToGlobal(Offset.zero);
+  return origin & ro.size;
 }

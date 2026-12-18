@@ -7,6 +7,7 @@ import 'dart:convert';
 import '../models/generation_result.dart';
 import '../models/generation_session.dart';
 import '../models/inspiration_dna.dart';
+import '../models/lyric_rescue_input.dart';
 import '../models/song_idea.dart';
 import '../prompts/system_prompts.dart';
 import '../services/export_service.dart';
@@ -17,6 +18,7 @@ import '../services/lyric_pipeline.dart';
 import '../services/nanogpt_client.dart';
 import '../services/prompt_eval.dart';
 import '../services/secure_settings.dart';
+import 'settings_provider.dart';
 
 enum AppView { idea, rescue, generating, results }
 
@@ -49,7 +51,31 @@ class GenerationProvider extends ChangeNotifier {
   final _uuid = const Uuid();
 
   AppView view = AppView.idea;
-  SongIdea idea = const SongIdea(rawIdea: '');
+  SongIdea _newIdea = const SongIdea(rawIdea: '');
+  SongIdea _rescueIdea = const SongIdea(
+    rawIdea: '',
+    mode: 'rescue',
+    rescue: LyricRescueInput(),
+  );
+  SongIdea _sessionIdea = const SongIdea(rawIdea: '');
+  AppView _generatingReturnView = AppView.idea;
+
+  SongIdea get idea => switch (view) {
+        AppView.idea => _newIdea,
+        AppView.rescue => _rescueIdea,
+        AppView.results => _sessionIdea,
+        AppView.generating => _generatingReturnView == AppView.results
+            ? _sessionIdea
+            : (_generatingReturnView == AppView.rescue
+                ? _rescueIdea
+                : _newIdea),
+      };
+
+  SongIdea get newIdea => _newIdea;
+  SongIdea get rescueIdea => _rescueIdea;
+  SongIdea get sessionIdea => _sessionIdea;
+  bool get hasActiveSession => result != null;
+
   GenerationResult? result;
   List<PipelinePass> passes = LyricPipeline.initialPasses();
   LyricFeedback? feedback;
@@ -120,16 +146,35 @@ class GenerationProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _setActiveIdea(SongIdea next) {
+    switch (view) {
+      case AppView.idea:
+        _newIdea = next.copyWith(mode: 'generate');
+      case AppView.rescue:
+        _rescueIdea = next.copyWith(mode: 'rescue');
+      case AppView.results:
+        _sessionIdea = next;
+      case AppView.generating:
+        if (_generatingReturnView == AppView.results) {
+          _sessionIdea = next;
+        } else if (_generatingReturnView == AppView.rescue) {
+          _rescueIdea = next.copyWith(mode: 'rescue');
+        } else {
+          _newIdea = next.copyWith(mode: 'generate');
+        }
+    }
+  }
+
   void updateIdea(SongIdea next) {
     // Drop stale DNA when inspiration sources change.
     if (next.hasInspirationSource &&
         next.inspirationDna != null &&
         next.inspirationDna!.sourceFingerprint != next.inspirationFingerprint) {
-      idea = next.copyWith(clearInspirationDna: true);
+      _setActiveIdea(next.copyWith(clearInspirationDna: true));
     } else if (!next.hasInspirationSource && next.inspirationDna != null) {
-      idea = next.copyWith(clearInspirationDna: true);
+      _setActiveIdea(next.copyWith(clearInspirationDna: true));
     } else {
-      idea = next;
+      _setActiveIdea(next);
     }
     notifyListeners();
   }
@@ -151,7 +196,7 @@ class GenerationProvider extends ChangeNotifier {
         song: idea.inspirationSong,
         lyricsExcerpt: idea.inspirationLyricsExcerpt,
       );
-      idea = idea.copyWith(inspirationDna: dna);
+      _setActiveIdea(idea.copyWith(inspirationDna: dna));
     } on InspirationDnaException catch (e) {
       error = e.message;
     } catch (e) {
@@ -172,7 +217,6 @@ class GenerationProvider extends ChangeNotifier {
 
   void showGenerateMode() {
     error = null;
-    idea = idea.copyWith(mode: 'generate');
     view = AppView.idea;
     ideaEditToken++;
     notifyListeners();
@@ -180,25 +224,50 @@ class GenerationProvider extends ChangeNotifier {
 
   void showRescueMode() {
     error = null;
-    idea = idea.copyWith(
-      mode: 'rescue',
-      rescue: idea.rescue,
-    );
     view = AppView.rescue;
     ideaEditToken++;
     notifyListeners();
   }
 
+  void showSessionMode() {
+    error = null;
+    view = AppView.results;
+    ideaEditToken++;
+    notifyListeners();
+  }
+
+  void clearNewIdea() {
+    error = null;
+    _newIdea = const SongIdea(rawIdea: '');
+    ideaEditToken++;
+    notifyListeners();
+  }
+
+  void clearRescueIdea() {
+    error = null;
+    _rescueIdea = const SongIdea(
+      rawIdea: '',
+      mode: 'rescue',
+      rescue: LyricRescueInput(),
+    );
+    ideaEditToken++;
+    notifyListeners();
+  }
+
   Future<void> generate({bool createNewSession = true}) async {
-    if (idea.isRescue) {
+    final sourceIdea = createNewSession ? _newIdea : _sessionIdea;
+    if (sourceIdea.isRescue) {
       await rescueLyrics(createNewSession: createNewSession);
       return;
     }
-    if (!idea.isValid) {
+    if (!sourceIdea.isValid) {
       error = 'Enter a song idea (at least a short sentence).';
       notifyListeners();
       return;
     }
+    final returnView = createNewSession ? AppView.idea : AppView.results;
+    _generatingReturnView = returnView;
+    _sessionIdea = sourceIdea;
     busy = true;
     error = null;
     result = null;
@@ -214,14 +283,14 @@ class GenerationProvider extends ChangeNotifier {
       sunoFeedback = '';
     }
     passes = LyricPipeline.initialPasses(
-      withInspiration: idea.hasInspirationSource,
+      withInspiration: sourceIdea.hasInspirationSource,
     );
     view = AppView.generating;
     notifyListeners();
 
     try {
       final out = await _pipeline.generate(
-        idea: idea,
+        idea: sourceIdea,
         onProgress: (p) {
           passes = p;
           _notifyStreamThrottled();
@@ -235,16 +304,20 @@ class GenerationProvider extends ChangeNotifier {
           final dna = InspirationDna.fromJson(
             Map<String, dynamic>.from(jsonDecode(inspRaw) as Map),
           );
-          idea = idea.copyWith(inspirationDna: dna);
+          _sessionIdea = _sessionIdea.copyWith(inspirationDna: dna);
         } catch (_) {
           // Keep prior idea DNA if parse fails.
         }
       }
 
+      if (createNewSession) {
+        _newIdea = const SongIdea(rawIdea: '');
+      }
       result = out;
       feedback = _pipeline.feedbackFor(out.lyrics);
       evalSummary = _eval.evaluateResult(out);
       view = AppView.results;
+      ideaEditToken++;
       chat = [
         ChatTurn(
           role: 'assistant',
@@ -258,7 +331,7 @@ class GenerationProvider extends ChangeNotifier {
       await _persistCurrent(createIfNeeded: true);
     } catch (e) {
       error = e.toString();
-      view = AppView.idea;
+      view = returnView;
     } finally {
       busy = false;
       notifyListeners();
@@ -270,12 +343,16 @@ class GenerationProvider extends ChangeNotifier {
 
   /// Remaster pasted Suno lyrics with Tagline craft (diagnose → rewrite → polish).
   Future<void> rescueLyrics({bool createNewSession = true}) async {
-    final rescue = idea.rescue;
+    final sourceIdea = createNewSession ? _rescueIdea : _sessionIdea;
+    final rescue = sourceIdea.rescue;
     if (rescue == null || !rescue.isValid) {
       error = 'Paste the original lyrics (at least a short verse/chorus block).';
       notifyListeners();
       return;
     }
+    final returnView = createNewSession ? AppView.rescue : AppView.results;
+    _generatingReturnView = returnView;
+    _sessionIdea = sourceIdea.copyWith(mode: 'rescue', rescue: rescue);
     busy = true;
     error = null;
     result = null;
@@ -284,7 +361,6 @@ class GenerationProvider extends ChangeNotifier {
     llmJudgeNotes = '';
     abComparison = null;
     chat = [];
-    idea = idea.copyWith(mode: 'rescue', rescue: rescue);
     if (createNewSession) {
       currentSessionId = null;
       sessionTags = ['rescue'];
@@ -305,10 +381,18 @@ class GenerationProvider extends ChangeNotifier {
         },
       );
       notifyListeners();
+      if (createNewSession) {
+        _rescueIdea = const SongIdea(
+          rawIdea: '',
+          mode: 'rescue',
+          rescue: LyricRescueInput(),
+        );
+      }
       result = out;
       feedback = _pipeline.feedbackFor(out.lyrics);
       evalSummary = _eval.evaluateResult(out);
       view = AppView.results;
+      ideaEditToken++;
       chat = [
         ChatTurn(
           role: 'assistant',
@@ -322,7 +406,7 @@ class GenerationProvider extends ChangeNotifier {
       await _persistCurrent(createIfNeeded: true);
     } catch (e) {
       error = e.toString();
-      view = AppView.rescue;
+      view = returnView;
     } finally {
       busy = false;
       notifyListeners();
@@ -343,6 +427,7 @@ class GenerationProvider extends ChangeNotifier {
       return;
     }
 
+    _generatingReturnView = AppView.results;
     busy = true;
     error = null;
     view = AppView.generating;
@@ -680,6 +765,53 @@ class GenerationProvider extends ChangeNotifier {
     return imported.length;
   }
 
+  /// Export all settings, model selections, favorites, API key, and sessions.
+  Future<ShareOutcome> exportUniversalBackup(
+    SettingsProvider settingsProvider, {
+    Rect? sharePositionOrigin,
+  }) async {
+    await loadHistory();
+    final rawSettings = await settingsProvider.settings.exportRawSettings();
+    final apiKey = await settingsProvider.settings.getApiKey();
+    return _export.exportUniversalBackupFile(
+      settings: rawSettings,
+      sessions: history,
+      apiKey: apiKey,
+      sharePositionOrigin: sharePositionOrigin,
+    );
+  }
+
+  /// Import universal backup (settings + API key + sessions) and reload state.
+  Future<({bool cancelled, int sessionCount, bool restoredSettings})>
+      importUniversalBackup(SettingsProvider settingsProvider) async {
+    final data = await _export.pickAndParseUniversalBackup();
+    if (data == null) {
+      return (cancelled: true, sessionCount: 0, restoredSettings: false);
+    }
+    var restoredSettings = false;
+    if (data.settings.isNotEmpty) {
+      await settingsProvider.settings.restoreRawSettings(data.settings);
+      restoredSettings = true;
+    }
+    if (data.apiKey != null && data.apiKey!.trim().isNotEmpty) {
+      await settingsProvider.settings.setApiKey(data.apiKey);
+      restoredSettings = true;
+    }
+    if (restoredSettings) {
+      await settingsProvider.load();
+    }
+    if (data.sessions.isNotEmpty) {
+      history = await _history.upsertAll(data.sessions);
+      historyLoaded = true;
+      notifyListeners();
+    }
+    return (
+      cancelled: false,
+      sessionCount: data.sessions.length,
+      restoredSettings: restoredSettings,
+    );
+  }
+
   Future<void> sendChat(String message) async {
     final msg = message.trim();
     if (msg.isEmpty || busy || result == null) return;
@@ -738,20 +870,21 @@ class GenerationProvider extends ChangeNotifier {
       result = null;
       currentSessionId = null;
     }
-    view = idea.isRescue ? AppView.rescue : AppView.idea;
+    view = _sessionIdea.isRescue ? AppView.rescue : AppView.idea;
     ideaEditToken++;
     notifyListeners();
   }
 
-  /// Load current idea into intake for a fresh generation (keeps text).
+  /// Copy the active session's idea into New song / Lyric Rescue for a fresh run.
   void usePromptAsNewIdea() {
-    result = null;
-    currentSessionId = null;
-    sessionTags = List<String>.from(sessionTags);
-    sunoFeedback = '';
-    llmJudgeNotes = '';
-    abComparison = null;
-    view = idea.isRescue ? AppView.rescue : AppView.idea;
+    final source = _sessionIdea;
+    if (source.isRescue) {
+      _rescueIdea = source.copyWith(mode: 'rescue');
+      view = AppView.rescue;
+    } else {
+      _newIdea = source.copyWith(mode: 'generate');
+      view = AppView.idea;
+    }
     ideaEditToken++;
     notifyListeners();
   }
@@ -763,7 +896,7 @@ class GenerationProvider extends ChangeNotifier {
 
   Future<void> openSession(GenerationSession session) async {
     currentSessionId = session.id;
-    idea = session.idea;
+    _sessionIdea = session.idea;
     result = session.result;
     evalSummary = session.evalSummary ?? _eval.evaluateResult(session.result);
     feedback = _pipeline.feedbackFor(session.result.lyrics);
@@ -779,19 +912,19 @@ class GenerationProvider extends ChangeNotifier {
       ),
     ];
     view = AppView.results;
+    ideaEditToken++;
     notifyListeners();
   }
 
   /// Open only the prompt into intake (reuse / tweak for a new run).
   void reusePromptFromSession(GenerationSession session) {
-    idea = session.idea;
-    result = null;
-    currentSessionId = null;
-    sessionTags = List<String>.from(session.tags);
-    sunoFeedback = '';
-    llmJudgeNotes = '';
-    abComparison = null;
-    view = idea.isRescue ? AppView.rescue : AppView.idea;
+    if (session.idea.isRescue) {
+      _rescueIdea = session.idea.copyWith(mode: 'rescue');
+      view = AppView.rescue;
+    } else {
+      _newIdea = session.idea.copyWith(mode: 'generate');
+      view = AppView.idea;
+    }
     ideaEditToken++;
     notifyListeners();
   }

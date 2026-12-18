@@ -268,15 +268,27 @@ class _LyricRescueScreenState extends State<LyricRescueScreen> {
                   ),
                 ),
                 const SizedBox(height: 22),
-                FilledButton.icon(
-                  onPressed: gen.busy
-                      ? null
-                      : () {
-                          _sync(gen);
-                          gen.rescueLyrics();
-                        },
-                  icon: const Icon(Icons.healing_outlined),
-                  label: const Text('Rescue lyrics'),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: gen.busy
+                          ? null
+                          : () {
+                              _sync(gen);
+                              gen.rescueLyrics();
+                            },
+                      icon: const Icon(Icons.healing_outlined),
+                      label: const Text('Rescue lyrics'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: gen.busy ? null : gen.clearRescueIdea,
+                      icon: const Icon(Icons.clear_all, size: 18),
+                      label: const Text('Clear'),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 10),
                 const Text(

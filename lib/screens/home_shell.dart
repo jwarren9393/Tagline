@@ -19,7 +19,7 @@ class HomeShell extends StatelessWidget {
     final gen = context.watch<GenerationProvider>();
     final view = gen.view;
     final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
-    final onIntake = view == AppView.idea || view == AppView.rescue;
+    final showSwitcher = view != AppView.generating;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
@@ -44,12 +44,10 @@ class HomeShell extends StatelessWidget {
               ),
               const SizedBox(width: 10),
               const Text('Tagline'),
-              if (!onIntake) ...[
+              if (view == AppView.generating) ...[
                 const SizedBox(width: 12),
                 Text(
-                  view == AppView.generating
-                      ? (gen.idea.isRescue ? 'Rescuing' : 'Generating')
-                      : 'Output',
+                  gen.idea.isRescue ? 'Rescuing' : 'Generating',
                   style: const TextStyle(
                     fontSize: 14,
                     color: AppColors.textMuted,
@@ -99,7 +97,7 @@ class HomeShell extends StatelessWidget {
             minimum: EdgeInsets.only(bottom: bottomInset > 0 ? 4 : 8),
             child: Column(
               children: [
-                if (onIntake) const _ModeSwitcher(),
+                if (showSwitcher) const _ModeSwitcher(),
                 Expanded(
                   child: switch (view) {
                     AppView.idea => IdeaIntakeScreen(
@@ -127,30 +125,50 @@ class _ModeSwitcher extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final gen = context.watch<GenerationProvider>();
-    final rescue = gen.view == AppView.rescue;
+    final showIcons = MediaQuery.sizeOf(context).width >= 460;
+    final selected = switch (gen.view) {
+      AppView.rescue => AppView.rescue,
+      AppView.results => AppView.results,
+      _ => AppView.idea,
+    };
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-      child: SegmentedButton<bool>(
-        segments: const [
-          ButtonSegment<bool>(
-            value: false,
-            label: Text('New song'),
-            icon: Icon(Icons.auto_awesome, size: 18),
+      child: SegmentedButton<AppView>(
+        segments: [
+          ButtonSegment<AppView>(
+            value: AppView.idea,
+            label: const Text('New song', maxLines: 1, softWrap: false),
+            icon: showIcons ? const Icon(Icons.auto_awesome, size: 18) : null,
           ),
-          ButtonSegment<bool>(
-            value: true,
-            label: Text('Lyric Rescue'),
-            icon: Icon(Icons.healing_outlined, size: 18),
+          ButtonSegment<AppView>(
+            value: AppView.rescue,
+            label: const Text('Lyric Rescue', maxLines: 1, softWrap: false),
+            icon: showIcons
+                ? const Icon(Icons.healing_outlined, size: 18)
+                : null,
+          ),
+          ButtonSegment<AppView>(
+            value: AppView.results,
+            label: const Text('Session', maxLines: 1, softWrap: false),
+            icon: showIcons
+                ? const Icon(Icons.library_music_outlined, size: 18)
+                : null,
           ),
         ],
-        selected: {rescue},
+        selected: {selected},
         onSelectionChanged: gen.busy
             ? null
             : (set) {
-                if (set.first) {
-                  gen.showRescueMode();
-                } else {
-                  gen.showGenerateMode();
+                switch (set.first) {
+                  case AppView.idea:
+                    gen.showGenerateMode();
+                  case AppView.rescue:
+                    gen.showRescueMode();
+                  case AppView.results:
+                    gen.showSessionMode();
+                  case AppView.generating:
+                    break;
                 }
               },
       ),
