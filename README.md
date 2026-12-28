@@ -6,9 +6,9 @@ Tagline turns rough song ideas into Suno-ready lyrics and front-loaded Style pro
 
 ## Features
 
-- **New Song & Inspiration DNA:** Multi-pass generation (`inspiration` → `scenes` → `arc` → `draft` → `cliche` → `optimize` → `style`) with streaming progress, checkpoint/resume, Split-Model routing, and optional MusicBrainz/Deezer/Genius DNA enrichment.
-- **Lyric Rescue:** Targeted diagnosis and rewrite workflow preserving structure, tightening verse length, and locking favorite lines verbatim.
-- **Results Power-Ups:** Editable Lyrics/Style/Exclude/Title with live Suno character gauges, Lines & Locks, Version History & Undo/Redo, Before/After Diff View with Revert Section, `promptEval` + optional LLM Judge, A/B experiments, and `.tagline.json` / Suno pack export.
+- **New Song & Inspiration DNA:** Multi-pass generation (`inspiration` → `scenes` → `arc` → `draft` → `cliche` → `optimize` → `style`) with streaming progress, checkpoint/resume, Split-Model routing, Vibe Vault presets, multi-select Mood picker, and optional MusicBrainz/Deezer/Genius DNA enrichment.
+- **Lyric Rescue:** Targeted diagnosis and rewrite workflow with toggleable constraints (strict structure, tighten verses, rewrite chorus) and one-tap handoff from Songwriting Studio.
+- **2-Tab Session Workspace (`Lyrics & Style | Refine Chat`):** Editable Lyrics/Style/Exclude/Title with live local Suno character gauges and ad-lib-safe syllable-spread pills, compact `⋯ More` menu (`Export .tagline.json`, `Save vibe`, mode-aware `Regenerate`/`Re-rescue` & intake edit, Session Tags, Pass notes), interactive `Versions (N)` popover with per-version delete and `Keep current only` (plus automatic deduplication of legacy `Restored:` chains), unified collapsible **AI Review**, and a universal **Accept / Reject** Before/After Review Sheet for every AI rewrite.
 - **Songwriting Studio:** Hand-written drafts auto-saved to IndexedDB, one-tap Suno structure tags, Flow Check (syllables, outliers, cliché alerts), offline Rhyme Helper & syllable-grouped synonyms, Boneyard scratchpad, sample-accurate Web Audio metronome with Tap Tempo, and local `MediaRecorder` voice memos.
 - **Local-First & Offline-Ready:** All sessions, drafts, voice memos, and API keys stay in IndexedDB (`tagline_pwa`) with portable `.tagline.json` backups, prompt-mode PWA updates, install prompt capture, persistent storage nudge, and bundled offline typography. No cloud sync.
 

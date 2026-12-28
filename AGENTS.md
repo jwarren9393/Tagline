@@ -31,7 +31,7 @@ Living document for AI agents working on this repository. **Update `AGENTS.md`, 
 | Phase 3 | Worker proxy routes (`/api/dna/musicbrainz`, `/api/dna/deezer`, `/api/dna/genius`) & Inspiration DNA integration | ✅ Complete |
 | Phase 4 | Songwriting Studio (auto-save drafts, Flow Check, Rhyme Helper, Boneyard, Web Audio metronome + tap tempo, MediaRecorder voice memos), PWA polish (`UpdateBanner`, install capture, `StorageNudge`, Error Boundaries, keyboard shortcuts), WCAG contrast tests & standalone docs | ✅ Complete |
 | Polish | Compact mobile-first header & mint pill nav (`New | Rescue | Write | Session`), Vibe Vault sheet, multi-select Mood picker, Songwriting modal toolbar + Rescue handoff, Settings Hub + `/settings/api` screen | ✅ Complete |
-| Session Overhaul | 2-tab Session (`Lyrics & Style | Refine Chat`), `⋯ More` menu, unified collapsible `AI Review`, universal Accept/Reject `ReviewChangesSheet`, non-recursive `Versions` dropdown fix, ad-lib-safe `SyllableAnalyzer` | ✅ Complete |
+| Session Overhaul | 2-tab Session (`Lyrics & Style | Refine Chat`), `⋯ More` menu, unified collapsible `AI Review`, universal Accept/Reject `ReviewChangesSheet`, ad-lib-safe `SyllableAnalyzer`, auto-deduping `Versions (N)` popover with delete & `Keep current only` | ✅ Complete |
 
 ## Commands
 
