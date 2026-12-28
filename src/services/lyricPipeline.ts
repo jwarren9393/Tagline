@@ -1,7 +1,20 @@
 import { getSettings, resolveFastModel } from '@/db/taglineDb'
 import { SystemPrompts } from '@/prompts/systemPrompts'
 import { ClicheDetector } from '@/services/clicheDetector'
+import {
+  InspirationDnaService,
+  formatAudioProfileLines,
+} from '@/services/inspirationDnaService'
 import { LineLockService } from '@/services/lineLockService'
+import {
+  formatMusicBrainzBrief,
+  isMusicBrainzHintEmpty,
+} from '@/services/musicbrainzClient'
+import {
+  formatGeniusBrief,
+  geniusHintHasLyrics,
+  isGeniusHintEmpty,
+} from '@/services/geniusClient'
 import {
   NanoGptClient,
   PipelineCancellationToken,
@@ -165,9 +178,13 @@ export function formatIdeaPromptBlock(idea: SongIdea): string {
     if (dna.vocalCharacter?.trim()) dnaParts.push(`Vocal: ${dna.vocalCharacter.trim()}`)
     if (dna.productionHints?.trim()) dnaParts.push(`Production: ${dna.productionHints.trim()}`)
     if (dna.styleSeedHints?.trim()) dnaParts.push(`Style seed hints: ${dna.styleSeedHints.trim()}`)
+    if (dna.musicBrainzTags?.length) {
+      dnaParts.push(`MusicBrainz tags: ${dna.musicBrainzTags.join(', ')}`)
+    }
     if (dna.avoidCopying?.length) dnaParts.push(`AVOID COPYING: ${dna.avoidCopying.join('; ')}`)
-    if (typeof dna.audioProfile?.bpm === 'number' && Number.isFinite(dna.audioProfile.bpm)) {
-      dnaParts.push(`Measured BPM: ${Math.round(dna.audioProfile.bpm)}`)
+    const audioLines = formatAudioProfileLines(dna.audioProfile)
+    if (audioLines) {
+      dnaParts.push(`Measured audio (${dna.audioProfile?.source ?? 'catalog'}):\n${audioLines}`)
     }
     if (dnaParts.length > 0) {
       lines.push(`\nINSPIRATION DNA (abstract formula only — NEVER copy):\n${dnaParts.join('\n')}`)
@@ -264,9 +281,14 @@ function createThrottledTokenUpdater(
  */
 export class LyricPipeline {
   private readonly client: NanoGptClient
+  private readonly dnaService: InspirationDnaService
 
-  constructor(client: NanoGptClient = new NanoGptClient()) {
+  constructor(
+    client: NanoGptClient = new NanoGptClient(),
+    options: { dnaService?: InspirationDnaService } = {},
+  ) {
     this.client = client
+    this.dnaService = options.dnaService ?? new InspirationDnaService(client)
   }
 
   static initialPasses(withInspiration = false): PipelinePass[] {
@@ -510,11 +532,29 @@ export class LyricPipeline {
           artifacts.inspiration = JSON.stringify(existingDna, null, 2)
           emitArtifacts()
         } else {
+          const enrichment = await this.dnaService.enrich({
+            artist: existingDna?.artist ?? '',
+            song: existingDna?.songTitle ?? '',
+            pastedExcerpt: existingDna?.pastedExcerpt,
+          })
+          const pasted = existingDna?.pastedExcerpt?.trim() ?? ''
+          // Genius lyrics are strictly ephemeral for analysis only — never persisted.
+          const analysisLyrics =
+            pasted || (geniusHintHasLyrics(enrichment.geniusHint) ? enrichment.geniusHint.lyrics.trim() : '')
           const userLines = [
             existingDna?.artist?.trim() ? `REFERENCE ARTIST: ${existingDna.artist.trim()}` : '',
             existingDna?.songTitle?.trim() ? `REFERENCE SONG: ${existingDna.songTitle.trim()}` : '',
-            existingDna?.pastedExcerpt?.trim()
-              ? `USER-PASTED LYRIC EXCERPT:\n${existingDna.pastedExcerpt.trim()}`
+            !isMusicBrainzHintEmpty(enrichment.mbHint)
+              ? `MusicBrainz public metadata: ${formatMusicBrainzBrief(enrichment.mbHint)}`
+              : '',
+            !isGeniusHintEmpty(enrichment.geniusHint)
+              ? `Genius song match (metadata only): ${formatGeniusBrief(enrichment.geniusHint)}`
+              : '',
+            enrichment.audioProfile
+              ? `MEASURED AUDIO PROFILE (Deezer catalog — prefer these numbers over guesses):\n${formatAudioProfileLines(enrichment.audioProfile)}`
+              : '',
+            analysisLyrics
+              ? `${pasted ? 'USER-PASTED LYRIC EXCERPT' : 'GENIUS-FETCHED LYRICS (ephemeral private analysis only — NEVER quote or reproduce)'}:\n${analysisLyrics.slice(0, 4000)}`
               : '',
           ].filter(Boolean)
           const rawDna = await runPass({
@@ -527,8 +567,14 @@ export class LyricPipeline {
           let dna: InspirationDna = {
             artist: existingDna?.artist ?? '',
             songTitle: existingDna?.songTitle ?? '',
-            pastedExcerpt: existingDna?.pastedExcerpt,
+            pastedExcerpt: pasted || undefined,
             summary: rawDna.trim(),
+            musicBrainzTags: enrichment.mbHint.tags.length > 0 ? [...enrichment.mbHint.tags] : undefined,
+            sources: enrichment.sources.length > 0 ? enrichment.sources : undefined,
+            geniusUrl: enrichment.geniusHint.url || undefined,
+            geniusTitle:
+              enrichment.geniusHint.fullTitle || enrichment.geniusHint.title || undefined,
+            audioProfile: enrichment.audioProfile ?? existingDna?.audioProfile ?? undefined,
           }
           try {
             const map = extractJsonObject(rawDna)

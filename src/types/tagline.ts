@@ -19,12 +19,17 @@ export interface AudioProfile {
   durationSeconds?: number | null
   gain?: number | null
   source?: string
+  trackTitle?: string
+  trackArtist?: string
+  albumTitle?: string
+  notes?: string[]
 }
 
 export interface InspirationDna {
   artist: string
   songTitle: string
   pastedExcerpt?: string
+  sourceFingerprint?: string
   summary?: string
   sonicPalette?: string[]
   lyricCraft?: string[]
@@ -33,7 +38,12 @@ export interface InspirationDna {
   productionHints?: string
   styleSeedHints?: string
   avoidCopying?: string[]
+  musicBrainzTags?: string[]
+  sources?: string[]
+  geniusUrl?: string
+  geniusTitle?: string
   audioProfile?: AudioProfile | null
+  extractedAt?: string
   [key: string]: unknown
 }
 

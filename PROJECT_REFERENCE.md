@@ -4,7 +4,7 @@
 >
 > **Agent guide:** [`AGENTS.md`](AGENTS.md) · **User guide:** [`README.md`](README.md)
 >
-> **Last updated:** 2026-12-27 · **Phase:** 2 (Multi-Pass Pipeline, Lyric Rescue, Results Power-Ups & History) · **Tests:** 48
+> **Last updated:** 2026-12-27 · **Phase:** 3 (Worker Proxy & Inspiration DNA) · **Tests:** 56
 
 ---
 
@@ -22,7 +22,7 @@
 
 ---
 
-## 2. Current architecture (Phase 2)
+## 2. Current architecture (Phase 3)
 
 ```
 Tagline/
@@ -37,8 +37,9 @@ Tagline/
 │   ├── favicon.png
 │   └── icons/                  # 192px, 512px, 512px maskable PWA icons
 ├── worker/
-│   ├── index.ts                # GET /api/health, stateless /api/nanogpt/* proxy routes (slashed ID safe), 404 on unknown /api/*, ASSETS fallback
-│   └── index.test.ts           # Worker unit tests (7 tests)
+│   ├── env.d.ts                # Optional Worker secret types (GENIUS_API_TOKEN?: string)
+│   ├── index.ts                # GET /api/health, stateless /api/nanogpt/* proxy, /api/dna/* proxy routes, 404 on unknown /api/*, ASSETS fallback
+│   └── index.test.ts           # Worker unit tests (10 tests)
 └── src/
     ├── main.tsx · App.tsx · index.css # Single-shell nav (New Song / Lyric Rescue / Songwriting / Session) + isolated intake states
     ├── App.test.tsx            # Studio shell, Settings & intake isolation tests (3 tests)
@@ -65,6 +66,11 @@ Tagline/
     │   ├── lineLockService.ts  # Line parsing, prompt lock blocks, and post-rewrite restore
     │   ├── sunoLimits.ts       # Live Style/Exclude/Lyrics character gauges
     │   ├── trackMatch.ts       # Strict title/artist matcher & junk-cover filter
+    │   ├── musicbrainzClient.ts # Browser client for /api/dna/musicbrainz (artist tags)
+    │   ├── deezerClient.ts     # Browser client for /api/dna/deezer (BPM, duration, gain) with strict TrackMatch
+    │   ├── geniusClient.ts     # Browser client for /api/dna/genius (skipped-safe, ephemeral lyrics scrubbing)
+    │   ├── inspirationDnaService.ts # Orchestrates MB/Deezer/Genius enrichment + abstract DNA extraction (no Genius persistence)
+    │   ├── inspirationDnaService.test.ts # DNA clients, TrackMatch, partial fallback & ephemeral Genius tests (5 tests)
     │   ├── diffService.ts      # LCS line diff, unified formatter, section tag extraction & revertSection
     │   ├── versionHistory.ts   # SongVersion snapshot helpers (cap 20, keeps initial + recent 19)
     │   ├── diffAndVersions.test.ts # Diff, revert & version cap tests (3 tests)
@@ -104,12 +110,15 @@ Tagline/
 - All `/api/*` routes explicitly set `Cache-Control: no-store` (`public/_headers` only covers static assets).
 - Current routes:
   - `GET|HEAD /api/health` → `200 { "ok": true }`
+  - `GET /api/dna/musicbrainz?artist=...` → proxy to `https://musicbrainz.org/ws/2/artist` with compliant custom `User-Agent: Tagline/1.0 (https://github.com/jwarren9393/Tagline)`
+  - `GET /api/dna/deezer?q=...&limit=...` or `?id=<digits>` → proxy to `https://api.deezer.com/search/track` or `/track/:id` for BPM, duration, and gain
+  - `GET /api/dna/genius?q=...` → proxy to `https://api.genius.com/search` using optional `GENIUS_API_TOKEN` Worker secret; returns `200 { "skipped": true, "reason": "GENIUS_API_TOKEN not configured" }` when unset
   - `POST /api/nanogpt/check-balance` → stateless pass-through to `https://nano-gpt.com/api/check-balance`
   - `GET /api/nanogpt/subscription/usage` → stateless pass-through to `https://nano-gpt.com/api/subscription/v1/usage`
   - `GET /api/nanogpt/models/:id/providers` → stateless pass-through to `https://nano-gpt.com/api/models/:id/providers`
   - Unknown `/api/*` → `404 { "error": "Not found" }`
   - All other paths → `env.ASSETS.fetch(request)`
-- User API keys are forwarded in request headers only and are **never logged or persisted** by the Worker.
+- User API keys and `GENIUS_API_TOKEN` are forwarded in request headers only and are **never logged or persisted** by the Worker.
 
 ### Dexie Database (`tagline_pwa`, `src/db/taglineDb.ts`)
 - `sessions`: `'id, updatedAt, createdAt, pinned'` — capped at **200** entries, dropping oldest unpinned first.
@@ -141,12 +150,13 @@ Tagline/
 - Mobile-first single-shell navigation (**New Song / Lyric Rescue / Songwriting / Session** + History + Settings) with isolated intake states.
 - Results power-ups: editable Lyrics/Style/Exclude, live `SunoLimits` gauges, one-tap Copy (including Title), **Lines & Locks**, **Version History & Undo/Redo** (cap 20), **Before/After Diff View** (`Copy Diff`, `Revert Section`), `EvalPanel`, prompt reuse, and Suno pack export/share.
 
-### Phase 3: Worker Proxy & Inspiration DNA
-- CORS-free server-side Worker proxy endpoints:
-  - `GET /api/dna/musicbrainz` (custom `User-Agent`)
-  - `GET /api/dna/deezer` (BPM, duration, gain)
-  - `GET /api/dna/genius` (ephemeral lyric analysis lookup using optional `GENIUS_API_TOKEN` secret)
-- Inspiration DNA integrated into Idea Intake with strict `trackMatch.ts` matching (miss > wrong song) and ephemeral analysis only.
+### Phase 3: Worker Proxy & Inspiration DNA ✅ Complete
+- CORS-free server-side Worker proxy endpoints (all hard-coded upstream hosts, encoded params, `Cache-Control: no-store`, never log secrets):
+  - `GET /api/dna/musicbrainz` (custom `User-Agent: Tagline/1.0 (https://github.com/jwarren9393/Tagline)`)
+  - `GET /api/dna/deezer` (search & track detail lookup for BPM, duration, gain)
+  - `GET /api/dna/genius` (uses optional `GENIUS_API_TOKEN` Worker secret; cleanly returns `200 { skipped: true, reason: "GENIUS_API_TOKEN not configured" }` when unset)
+- Browser clients (`musicbrainzClient.ts`, `deezerClient.ts`, `geniusClient.ts`) & `inspirationDnaService.ts` with strict `trackMatch.ts` rejection (miss > wrong song), graceful partial-source fallback, and strictly ephemeral Genius lyric analysis.
+- Inspiration DNA integrated into `NewSongIntake` (collapsible reference panel + **Analyze DNA** + measured audio chips) and Pass 0 of `lyricPipeline.ts`.
 
 ### Phase 4: Songwriting Tab, PWA Polish, Cleanup & Final Doc Scrub
 - Hand-written drafts auto-saved to Dexie, Flow Check, Rhyme Helper, Boneyard scratchpad, Web Audio API Metronome + Tap Tempo, and `MediaRecorder` Voice Memos stored locally as `Blob`s.

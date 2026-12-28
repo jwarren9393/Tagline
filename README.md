@@ -28,8 +28,8 @@ npm run deploy     # Build and deploy Cloudflare Worker
 - **Phase 0 (Complete):** Repository setup, PWA scaffold, Cloudflare Worker with static assets and `/api/health`.
 - **Phase 1 (Complete):** Core lyric craft prompts & analysis engine, offline Fontsource typography, Dexie database (`tagline_pwa`) & `.tagline.json` backups, NanoGPT SSE streaming client, live model catalog/credits/runtime stats, stateless `/api/nanogpt/*` Worker proxy fallback, and dark studio Settings UI.
 - **Phase 2 (Complete):** Multi-pass Generate & Lyric Rescue pipeline (streaming, checkpoint/resume, Split-Model routing, line locking), post-generate tools (`makeMoreSpecific`, `regenerateSection`, `sendChat`, `LlmJudge`, A/B test), mobile-first single-shell navigation with isolated intake states, Results power-ups (Lines & Locks, Version History/Undo/Redo, Diff View & Revert Section, EvalPanel, Suno Pack share/export), and History screen.
-- **Phase 3 (Next):** Cloudflare Worker proxy endpoints for MusicBrainz, Deezer, and Genius + Inspiration DNA intake.
-- **Phase 4:** Songwriting Tab (drafts, flow check, rhyme helper, boneyard, Web Audio metronome + tap tempo, voice memos), PWA polish, accessibility contrast tests, and final cleanup.
+- **Phase 3 (Complete):** Cloudflare Worker CORS-free proxy routes (`/api/dna/musicbrainz`, `/api/dna/deezer`, `/api/dna/genius` with optional `GENIUS_API_TOKEN` secret), strict `trackMatch` Inspiration DNA clients/service (ephemeral Genius lyrics analysis only), and `NewSongIntake` + pipeline integration.
+- **Phase 4 (Next):** Songwriting Tab (drafts, flow check, rhyme helper, boneyard, Web Audio metronome + tap tempo, voice memos), PWA polish, accessibility contrast tests, and final cleanup.
 
 ## Documentation
 

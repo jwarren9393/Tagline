@@ -4,9 +4,10 @@ import { History, Music2, PenTool, Settings, Sparkles, Wand2 } from 'lucide-reac
 import { NewSongIntake, RescueIntake } from '@/components/IntakeForms'
 import { PipelineProgressCard } from '@/components/PipelineProgressCard'
 import { ResultsWorkspace } from '@/components/ResultsWorkspace'
-import { upsertSession } from '@/db/taglineDb'
+import { getSettings, resolveFastModel, upsertSession } from '@/db/taglineDb'
 import { SettingsScreen } from '@/screens/SettingsScreen'
 import { HistoryScreen } from '@/screens/HistoryScreen'
+import { InspirationDnaService } from '@/services/inspirationDnaService'
 import { LlmJudge } from '@/services/llmJudge'
 import { LyricPipeline } from '@/services/lyricPipeline'
 import {
@@ -69,6 +70,7 @@ export default function App() {
   const navigate = useNavigate()
   const pipeline = useMemo(() => new LyricPipeline(), [])
   const judge = useMemo(() => new LlmJudge(), [])
+  const dnaService = useMemo(() => new InspirationDnaService(), [])
 
   const [activeTab, setActiveTab] = useState<StudioTab>('new')
 
@@ -478,6 +480,15 @@ export default function App() {
             onChange={setNewIdea}
             running={running}
             onSubmit={() => void runPipeline({ mode: 'generate', idea: newIdea })}
+            onExtractDna={async ({ artist, song, lyricsExcerpt }) => {
+              const settings = await getSettings()
+              return dnaService.extract({
+                artist,
+                song,
+                lyricsExcerpt,
+                model: resolveFastModel(settings),
+              })
+            }}
           />
         )}
 

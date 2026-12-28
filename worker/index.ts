@@ -2,10 +2,44 @@ const NO_STORE_HEADERS = {
   'Cache-Control': 'no-store',
 } as const
 
+const DNA_USER_AGENT = 'Tagline/1.0 (https://github.com/jwarren9393/Tagline)'
+
 function jsonNoStore(data: unknown, init: ResponseInit = {}): Response {
   const headers = new Headers(init.headers)
   headers.set('Cache-Control', 'no-store')
   return Response.json(data, { ...init, headers })
+}
+
+function rejectWrongMethod(request: Request, allowed: 'GET' | 'POST'): Response | null {
+  if (request.method === allowed) return null
+  return jsonNoStore(
+    { error: 'Method not allowed' },
+    { status: 405, headers: { Allow: allowed } },
+  )
+}
+
+function escapeLucene(input: string): string {
+  return input.replace(/([+\-&|!(){}[\]^"~*?:\\/])/g, '\\$1')
+}
+
+async function proxyJsonGet(
+  upstreamUrl: string,
+  headers: Headers,
+  errorLabel: string,
+): Promise<Response> {
+  try {
+    const upstream = await fetch(upstreamUrl, { method: 'GET', headers })
+    const body = await upstream.text()
+    return new Response(body, {
+      status: upstream.status,
+      headers: {
+        'Content-Type': upstream.headers.get('Content-Type') ?? 'application/json',
+        ...NO_STORE_HEADERS,
+      },
+    })
+  } catch {
+    return jsonNoStore({ error: errorLabel }, { status: 502 })
+  }
 }
 
 async function proxyNanoGpt(
@@ -13,12 +47,8 @@ async function proxyNanoGpt(
   upstreamUrl: string,
   method: 'GET' | 'POST',
 ): Promise<Response> {
-  if (request.method !== method) {
-    return jsonNoStore(
-      { error: 'Method not allowed' },
-      { status: 405, headers: { Allow: method } },
-    )
-  }
+  const wrong = rejectWrongMethod(request, method)
+  if (wrong) return wrong
 
   // Forward caller-supplied auth headers statelessly — never log or persist API keys.
   const headers = new Headers({ Accept: 'application/json' })
@@ -42,6 +72,97 @@ async function proxyNanoGpt(
   }
 }
 
+function buildDnaQuery(url: URL): string {
+  const direct = url.searchParams.get('q')?.trim()
+  if (direct) return direct
+  const artist = url.searchParams.get('artist')?.trim() ?? ''
+  const song = url.searchParams.get('song')?.trim() ?? ''
+  return [artist, song].filter(Boolean).join(' ').trim()
+}
+
+async function handleMusicBrainz(request: Request, url: URL): Promise<Response> {
+  const wrong = rejectWrongMethod(request, 'GET')
+  if (wrong) return wrong
+
+  const artist = url.searchParams.get('artist')?.trim() ?? ''
+  if (!artist) {
+    return jsonNoStore({ error: 'Missing artist query parameter' }, { status: 400 })
+  }
+
+  const upstream = new URL('https://musicbrainz.org/ws/2/artist')
+  upstream.searchParams.set('query', `artist:${escapeLucene(artist)}`)
+  upstream.searchParams.set('fmt', 'json')
+  upstream.searchParams.set('limit', '1')
+
+  const headers = new Headers({
+    Accept: 'application/json',
+    'User-Agent': DNA_USER_AGENT,
+  })
+  return proxyJsonGet(upstream.toString(), headers, 'Upstream MusicBrainz request failed')
+}
+
+async function handleDeezer(request: Request, url: URL): Promise<Response> {
+  const wrong = rejectWrongMethod(request, 'GET')
+  if (wrong) return wrong
+
+  const headers = new Headers({
+    Accept: 'application/json',
+    'User-Agent': DNA_USER_AGENT,
+  })
+
+  const id = url.searchParams.get('id')?.trim()
+  if (id) {
+    if (!/^\d+$/.test(id)) {
+      return jsonNoStore({ error: 'Invalid Deezer track id' }, { status: 400 })
+    }
+    const upstream = new URL(`https://api.deezer.com/track/${encodeURIComponent(id)}`)
+    return proxyJsonGet(upstream.toString(), headers, 'Upstream Deezer request failed')
+  }
+
+  const query = buildDnaQuery(url)
+  if (!query) {
+    return jsonNoStore({ error: 'Missing q (or artist/song) query parameter' }, { status: 400 })
+  }
+
+  const rawLimit = Number.parseInt(url.searchParams.get('limit') ?? '12', 10)
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 25) : 12
+
+  const upstream = new URL('https://api.deezer.com/search/track')
+  upstream.searchParams.set('q', query)
+  upstream.searchParams.set('limit', String(limit))
+
+  return proxyJsonGet(upstream.toString(), headers, 'Upstream Deezer request failed')
+}
+
+async function handleGenius(request: Request, url: URL, env: Env): Promise<Response> {
+  const wrong = rejectWrongMethod(request, 'GET')
+  if (wrong) return wrong
+
+  const token = env.GENIUS_API_TOKEN?.trim()
+  if (!token) {
+    return jsonNoStore({
+      skipped: true,
+      reason: 'GENIUS_API_TOKEN not configured',
+    })
+  }
+
+  const query = buildDnaQuery(url)
+  if (!query) {
+    return jsonNoStore({ error: 'Missing q (or artist/song) query parameter' }, { status: 400 })
+  }
+
+  const upstream = new URL('https://api.genius.com/search')
+  upstream.searchParams.set('q', query)
+
+  // Never log or persist GENIUS_API_TOKEN.
+  const headers = new Headers({
+    Accept: 'application/json',
+    Authorization: `Bearer ${token}`,
+    'User-Agent': DNA_USER_AGENT,
+  })
+  return proxyJsonGet(upstream.toString(), headers, 'Upstream Genius request failed')
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url)
@@ -54,6 +175,18 @@ export default {
         )
       }
       return jsonNoStore({ ok: true })
+    }
+
+    if (url.pathname === '/api/dna/musicbrainz') {
+      return handleMusicBrainz(request, url)
+    }
+
+    if (url.pathname === '/api/dna/deezer') {
+      return handleDeezer(request, url)
+    }
+
+    if (url.pathname === '/api/dna/genius') {
+      return handleGenius(request, url, env)
     }
 
     if (url.pathname === '/api/nanogpt/check-balance') {
