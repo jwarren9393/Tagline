@@ -32,6 +32,39 @@ This is a really extraordinarily long lyric line that definitely goes way past s
     const lineMap = SyllableAnalyzer.analyzeLines(lyrics)
     expect(lineMap.get(2)?.isOutlier).toBe(true)
   })
+
+  it('skips ad-lib-only lines and omits all-ad-lib sections', () => {
+    const lyrics = `[Intro]
+(Momma, Momma)
+(Oh, oh)
+
+[Bridge]
+(These hands are steady now)
+We drove past the empty station gate
+Hold the wheel until the morning breaks
+
+[Outro]
+(Oh, oh)
+Safe home at last tonight
+`
+    const feedback = SyllableAnalyzer.analyze(lyrics)
+    const tags = feedback.sectionSummaries.map((s) => s.tag)
+    expect(tags).not.toContain('[Intro]')
+    expect(tags).toEqual(['[Bridge]', '[Outro]'])
+
+    const bridge = feedback.sectionSummaries[0]
+    expect(bridge.min).toBeGreaterThan(0)
+    expect(bridge.lineCounts).toHaveLength(2)
+
+    const outro = feedback.sectionSummaries[1]
+    expect(outro.min).toBeGreaterThan(0)
+    expect(outro.lineCounts).toHaveLength(1)
+
+    const lineMap = SyllableAnalyzer.analyzeLines(lyrics)
+    expect(lineMap.has(1)).toBe(false)
+    expect(lineMap.has(5)).toBe(false)
+    expect(lineMap.has(10)).toBe(false)
+  })
 })
 
 describe('ClicheDetector', () => {

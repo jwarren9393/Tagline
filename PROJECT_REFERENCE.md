@@ -4,7 +4,7 @@
 >
 > **Agent guide:** [`AGENTS.md`](AGENTS.md) · **User guide:** [`README.md`](README.md)
 >
-> **Last updated:** 2026-12-27 · **Phase:** 4 + UI & Feature-Parity Polish Pass · **Tests:** 84
+> **Last updated:** 2026-12-28 · **Phase:** Session Simplification & Review-Sheet Overhaul · **Tests:** 90
 
 ---
 
@@ -42,7 +42,7 @@ Tagline/
 │   └── index.test.ts           # Worker unit tests (10 tests)
 └── src/
     ├── main.tsx · App.tsx · index.css # Install capture, single-shell nav, keyboard shortcuts, ErrorBoundary & PWA polish
-    ├── App.test.tsx            # Studio shell, Settings Hub, Vibe Vault, Songwriting->Rescue handoff & Session parity tests (7 tests)
+    ├── App.test.tsx            # Studio shell, Settings Hub, Vibe Vault, Songwriting->Rescue handoff, 2-tab Session & Review Sheet tests (9 tests)
     ├── themeContrast.test.ts   # WCAG AA (>= 4.5:1) contrast checks for src/index.css tokens (10 tests)
     ├── test/setup.ts           # fake-indexeddb + @testing-library/jest-dom
     ├── types/
@@ -60,7 +60,7 @@ Tagline/
     │   ├── exportService.ts    # tagline.session / tagline.history / tagline.backup envelopes & Suno pack
     │   └── exportService.test.ts
     ├── services/
-    │   ├── syllableAnalyzer.ts # Heuristic English syllable counter + section consistency & outlier analysis
+    │   ├── syllableAnalyzer.ts # Heuristic English syllable counter (skips ad-lib-only lines) + section consistency & outlier analysis
     │   ├── clicheDetector.ts   # Local cliché family scanner
     │   ├── promptEval.ts       # Deterministic Suno readiness harness
     │   ├── promptEval.test.ts  # Regression gate: good >= 85%, bad < 65%
@@ -73,9 +73,9 @@ Tagline/
     │   ├── inspirationDnaService.ts # Orchestrates MB/Deezer/Genius enrichment + abstract DNA extraction (no Genius persistence)
     │   ├── inspirationDnaService.test.ts
     │   ├── diffService.ts      # LCS line diff, unified formatter, section tag extraction & revertSection
-    │   ├── versionHistory.ts   # SongVersion snapshot helpers (cap 20, keeps initial + recent 19)
+    │   ├── versionHistory.ts   # SongVersion snapshot helpers (cap 20, keeps initial + recent 19, non-recursive restore switching)
     │   ├── diffAndVersions.test.ts
-    │   ├── llmJudge.ts         # Optional LLM rubric judge + display formatting
+    │   ├── llmJudge.ts         # Unified AI Review rubric call (rhyme feel/flow, clichés, hook strength, suggestions)
     │   ├── lyricPipeline.ts    # Generate & Lyric Rescue multi-pass pipeline, Split-Model, streaming, cancel/resume, A/B, Refine, Chat
     │   ├── lyricPipeline.test.ts
     │   ├── rhymeHelper.ts      # Offline perfect/slant rhyme & syllable-grouped synonym helper
@@ -94,14 +94,13 @@ Tagline/
     │   ├── AutoGrowTextarea.tsx     # Auto-growing multiline textarea (no nested mobile scroll traps)
     │   ├── BrowseModelsSheet.tsx    # Searchable, filterable model picker with favorites & runtime stats
     │   ├── CreditsSheet.tsx         # USD/NANO balances & subscription usage bars
-    │   ├── DiffPanel.tsx            # Before/after diff vs Original/Initial/Previous/A-B, Copy Diff, Revert Section
     │   ├── ErrorBoundary.tsx        # App-level and route/tab-level error boundaries with Try again / Reload
-    │   ├── EvalPanel.tsx            # PromptEval score/checks, LLM Judge display, Suno feedback notes
+    │   ├── EvalPanel.tsx            # Unified collapsible AI Review card (score, summary, strengths, suggestions)
     │   ├── IntakeForms.tsx          # NewSongIntake & RescueIntake forms
-    │   ├── LinesAndLocksPanel.tsx   # Per-line syllable pills, cliché highlights & verbatim lock toggles
     │   ├── PipelineProgressCard.tsx # Throttled live SSE preview, Cancel & Resume from failed pass
     │   ├── PwaUpdateHost.tsx        # Prompt-mode service worker update bridge (`virtual:pwa-register/react`)
-    │   ├── ResultsWorkspace.tsx     # Editable Lyrics/Style/Exclude/Title, Undo/Redo, versions, share/export, chat
+    │   ├── ResultsWorkspace.tsx     # 2-tab Session workspace (Lyrics & Style | Refine Chat), header + More menu, Undo/Redo, versions
+    │   ├── ReviewChangesSheet.tsx   # Universal Before/After diff modal with Accept / Reject for every AI rewrite
     │   ├── StorageNudge.tsx         # Dismissible navigator.storage.persist() prompt once local data exists
     │   ├── UpdateBanner.tsx         # "Restart now" banner (suppressed while generating or recording)
     │   ├── VibeVaultSheet.tsx       # Dexie vibeVault picker/manager modal sheet (apply, save, delete presets)
@@ -160,4 +159,5 @@ Tagline/
 - **Phase 2 ✅ Complete:** Multi-pass **Generate** & **Lyric Rescue** pipelines with streaming, checkpoint/resume, Split-Model routing, post-generate refinement (`makeMoreSpecific`, `regenerateSection`, `sendChat`, `LlmJudge`, A/B test), mobile-first shell with isolated intake states, History screen, and Results power-ups (Lines & Locks, Version History/Undo/Redo, Diff View & Revert Section, EvalPanel, Suno Pack share/export).
 - **Phase 3 ✅ Complete:** CORS-free Worker proxy endpoints (`/api/dna/musicbrainz`, `/api/dna/deezer`, `/api/dna/genius`), strict `trackMatch` clients, partial-source fallback, ephemeral Genius lyric analysis, and Inspiration DNA integration in `NewSongIntake` and Pass 0.
 - **Phase 4 ✅ Complete:** **Songwriting Studio** (auto-save drafts, Boneyard scratchpad, quick Suno structure tags, Flow Check, Rhyme Helper, sample-accurate Web Audio API metronome + tap tempo, `MediaRecorder` voice memos stored as local `Blob`s with safe object URL cleanup), PWA polish (`UpdateBanner`, install capture, `StorageNudge`, Error Boundaries, keyboard shortcuts), WCAG AA contrast test suite (`≥ 4.5:1`), and standalone documentation scrub.
-- **UI & Feature-Parity Polish Pass ✅ Complete:** Compact single-row header with amber status dot and mint segmented pill navigation (`New | Rescue | Write | Session`), flat card-free **New Song** (Fraunces heading, inline Inspiration DNA, Vibe Vault sheet, favorite-pinned Genre & multi-select Mood picker) and **Lyric Rescue** (amber toggle switches), **Songwriting Studio** (2-row pill toolbar with modal sheets, compact Metronome card with time signature & stepper, single-row scrollable tags, inline Flow check bar, and Lyric Rescue handoff with BPM), two-level **Settings Hub** + dedicated `/settings/api` **API & connection** screen, compact **History** cards with `PromptEval` scores, and **Session** parity controls (`Save vibe`, `A/B test`, Tags, Takes & Links fed into Refine Chat, syllable range pills) while preserving the 4-tab Session workspace.
+- **UI & Feature-Parity Polish Pass ✅ Complete:** Compact single-row header with amber status dot and mint segmented pill navigation (`New | Rescue | Write | Session`), flat card-free **New Song** (Fraunces heading, inline Inspiration DNA, Vibe Vault sheet, favorite-pinned Genre & multi-select Mood picker) and **Lyric Rescue** (amber toggle switches), **Songwriting Studio** (2-row pill toolbar with modal sheets, compact Metronome card with time signature & stepper, single-row scrollable tags, inline Flow check bar, and Lyric Rescue handoff with BPM), two-level **Settings Hub** + dedicated `/settings/api` **API & connection** screen, and compact **History** cards with `PromptEval` scores.
+- **Session Simplification & Review-Sheet Overhaul ✅ Complete:** Simplified both `New` and `Rescue` sessions to 2 tabs (`Lyrics & Style | Refine Chat`), moved secondary actions (`Export .tagline.json`, `Save vibe`, mode-aware `Regenerate`/`Re-rescue` & `Edit as new idea`/`Edit rescue paste`, Tags, Pass notes) into a compact `⋯ More` menu, removed unused UI (`Share Suno Pack`, `A/B test`, `Lines & Locks`, `Diff` tab, `Suno feedback notes`, `Takes & Links`, `PromptEval` checklist UI), replaced the split judge UI with a unified collapsible **AI Review** (`llmJudge.ts` focused on qualitative craft), introduced universal **Accept / Reject** `ReviewChangesSheet.tsx` for every AI mutation, fixed recursive `Restored:` version duplication in `versionHistory.ts`, and fixed `0–X syl` ad-lib-only section spreads in `syllableAnalyzer.ts`.

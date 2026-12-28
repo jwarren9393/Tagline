@@ -54,6 +54,15 @@ export function applyVersionToResult(
   }
 }
 
+export function stripRestoredPrefix(label: string): string {
+  return label.replace(/^(?:Restored:\s*)+/i, '').trim()
+}
+
+export function formatRestoredLabel(label: string): string {
+  const base = stripRestoredPrefix(label)
+  return `Restored: ${base || 'Version'}`
+}
+
 export function isSameResultSnapshot(
   a: Pick<SongVersion, 'title' | 'lyrics' | 'stylePrompt' | 'excludeStyles'>,
   b: Pick<GenerationResult, 'title' | 'lyrics' | 'stylePrompt' | 'excludeStyles'>,
@@ -64,4 +73,54 @@ export function isSameResultSnapshot(
     a.stylePrompt === b.stylePrompt &&
     a.excludeStyles === b.excludeStyles
   )
+}
+
+/**
+ * Switches the active result to a selected version without creating duplicate
+ * snapshots or recursive "Restored: Restored:" labels.
+ *
+ * - If the current result already matches the selected version: no-op.
+ * - If the current result differs and has unsaved edits not yet in `versions`,
+ *   saves at most one snapshot of the current unsaved state (never duplicating
+ *   the selected version).
+ */
+export function selectVersionSnapshot(params: {
+  currentResult: GenerationResult
+  versions: readonly SongVersion[]
+  selectedVersion: SongVersion
+  now?: string
+  cap?: number
+}): {
+  nextResult: GenerationResult
+  nextVersions: SongVersion[]
+  changed: boolean
+} {
+  const { currentResult, versions, selectedVersion, now, cap = MAX_SONG_VERSIONS } = params
+  if (isSameResultSnapshot(selectedVersion, currentResult)) {
+    return {
+      nextResult: currentResult,
+      nextVersions: [...versions],
+      changed: false,
+    }
+  }
+
+  const nextResult = applyVersionToResult(currentResult, selectedVersion)
+  const currentAlreadySaved = versions.some((v) => isSameResultSnapshot(v, currentResult))
+
+  let nextVersions = [...versions]
+  if (!currentAlreadySaved) {
+    const unsavedSnap = createVersionSnapshot({
+      result: currentResult,
+      label: 'Before restore',
+      source: 'edit',
+      createdAt: now,
+    })
+    nextVersions = pushVersionSnapshot(nextVersions, unsavedSnap, cap)
+  }
+
+  return {
+    nextResult,
+    nextVersions,
+    changed: true,
+  }
 }

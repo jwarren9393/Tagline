@@ -6,6 +6,10 @@ import { NewSongIntake, RescueIntake } from '@/components/IntakeForms'
 import { PipelineProgressCard } from '@/components/PipelineProgressCard'
 import { PwaUpdateHost } from '@/components/PwaUpdateHost'
 import { ResultsWorkspace } from '@/components/ResultsWorkspace'
+import {
+  ReviewChangesSheet,
+  type PendingSongChange,
+} from '@/components/ReviewChangesSheet'
 import { StorageNudge } from '@/components/StorageNudge'
 import { getSettings, resolveFastModel, upsertSession } from '@/db/taglineDb'
 import { ApiConnectionScreen } from '@/screens/ApiConnectionScreen'
@@ -21,9 +25,9 @@ import {
 } from '@/services/nanogptClient'
 import { promptEval } from '@/services/promptEval'
 import {
-  applyVersionToResult,
   createVersionSnapshot,
   pushVersionSnapshot,
+  selectVersionSnapshot,
 } from '@/services/versionHistory'
 import type {
   GenerationResult,
@@ -98,6 +102,8 @@ export default function App() {
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [isRecording, setIsRecording] = useState(false)
   const [metronomeToggleSignal, setMetronomeToggleSignal] = useState(0)
+  const [pendingChange, setPendingChange] = useState<PendingSongChange | null>(null)
+  const [editingFromSessionId, setEditingFromSessionId] = useState<string | null>(null)
 
   const cancelRef = useRef<PipelineCancellationToken | null>(null)
 
@@ -153,6 +159,7 @@ export default function App() {
     idea: SongIdea
     resumeFromPassId?: string | null
     existingArtifacts?: Record<string, string>
+    reviewAgainstActive?: boolean
   }): Promise<void> {
     if (running) return
     setErrorMsg(null)
@@ -186,32 +193,51 @@ export default function App() {
               onArtifacts: (a) => setArtifacts(a),
             })
 
-      const now = new Date().toISOString()
-      const evalSummary = promptEval.evaluateResult(result)
-      const initialVersion = createVersionSnapshot({
-        result,
-        label: params.mode === 'rescue' ? 'Initial Rescue' : 'Initial Draft',
-        source: params.mode === 'rescue' ? 'rescue' : 'initial',
-        createdAt: now,
-      })
+      const shouldReview =
+        Boolean(activeSession) &&
+        (Boolean(params.reviewAgainstActive) ||
+          (editingFromSessionId !== null && editingFromSessionId === activeSession?.id))
 
-      const session: GenerationSession = {
-        id: makeSessionId(),
-        createdAt: now,
-        updatedAt: now,
-        idea: params.idea,
-        result,
-        evalSummary,
-        versions: [initialVersion],
-        pinned: false,
-        tags: params.mode === 'rescue' ? ['rescue'] : [],
+      if (shouldReview && activeSession) {
+        setEditingFromSessionId(null)
+        setPendingChange({
+          id: `chg_${Date.now()}`,
+          label: params.mode === 'rescue' ? 'Re-rescue draft' : 'Regenerated draft',
+          source: params.mode === 'rescue' ? 'rescue' : 'initial',
+          baseResult: activeSession.result,
+          proposedResult: result,
+          proposedIdea: params.idea,
+          summary: result.notes || undefined,
+        })
+      } else {
+        setEditingFromSessionId(null)
+        const now = new Date().toISOString()
+        const evalSummary = promptEval.evaluateResult(result)
+        const initialVersion = createVersionSnapshot({
+          result,
+          label: params.mode === 'rescue' ? 'Initial Rescue' : 'Initial Draft',
+          source: params.mode === 'rescue' ? 'rescue' : 'initial',
+          createdAt: now,
+        })
+
+        const session: GenerationSession = {
+          id: makeSessionId(),
+          createdAt: now,
+          updatedAt: now,
+          idea: params.idea,
+          result,
+          evalSummary,
+          versions: [initialVersion],
+          pinned: false,
+          tags: params.mode === 'rescue' ? ['rescue'] : [],
+        }
+
+        setSessionIdea(params.idea)
+        setActiveSession(session)
+        setUndoStack([])
+        setRedoStack([])
+        await persistSession(session)
       }
-
-      setSessionIdea(params.idea)
-      setActiveSession(session)
-      setUndoStack([])
-      setRedoStack([])
-      await persistSession(session)
     } catch (err) {
       if (err instanceof PipelineCancelledError) {
         setErrorMsg('Generation stopped. You can resume from the cancelled pass anytime.')
@@ -244,12 +270,19 @@ export default function App() {
     setUndoStack([])
     setRedoStack([])
     setPasses([])
+    setPendingChange(null)
+    setEditingFromSessionId(null)
     setErrorMsg(null)
     setActiveTab('session')
     navigate('/')
   }
 
-  function handleReusePrompt(idea: SongIdea): void {
+  function handleReusePrompt(idea: SongIdea, fromActiveSession = false): void {
+    if (fromActiveSession && activeSession) {
+      setEditingFromSessionId(activeSession.id)
+    } else {
+      setEditingFromSessionId(null)
+    }
     if (idea.mode === 'rescue' || idea.rescue) {
       setRescueIdea({ ...idea, mode: 'rescue' })
       setActiveTab('rescue')
@@ -327,8 +360,69 @@ export default function App() {
 
   function handleSelectVersion(version: SongVersion): void {
     if (!activeSession) return
-    const next = applyVersionToResult(activeSession.result, version)
-    updateActiveResult(next, { label: `Restored: ${version.label}`, source: 'revert' })
+    const { nextResult, nextVersions, changed } = selectVersionSnapshot({
+      currentResult: activeSession.result,
+      versions: activeSession.versions ?? [],
+      selectedVersion: version,
+      now: new Date().toISOString(),
+    })
+    if (!changed) return
+
+    setUndoStack((s) => [...s.slice(-19), activeSession.result])
+    setRedoStack([])
+    const updated: GenerationSession = {
+      ...activeSession,
+      updatedAt: new Date().toISOString(),
+      result: nextResult,
+      evalSummary: promptEval.evaluateResult(nextResult),
+      versions: nextVersions,
+    }
+    setActiveSession(updated)
+    void persistSession(updated)
+  }
+
+  function handleAcceptPendingChange(change: PendingSongChange): void {
+    if (!activeSession) {
+      setPendingChange(null)
+      return
+    }
+    const now = new Date().toISOString()
+    const prevResult = activeSession.result
+    setUndoStack((s) => [...s.slice(-19), prevResult])
+    setRedoStack([])
+
+    const existingVersions = activeSession.versions ?? []
+    const prevVersion = createVersionSnapshot({
+      result: prevResult,
+      label:
+        existingVersions.length === 0
+          ? activeSession.idea.mode === 'rescue'
+            ? 'Initial Rescue'
+            : 'Initial Draft'
+          : `Before: ${change.label}`,
+      source: existingVersions.length === 0 ? 'initial' : 'edit',
+      createdAt: now,
+    })
+    const nextVersions = pushVersionSnapshot(existingVersions, prevVersion)
+
+    const nextIdea = change.proposedIdea ?? sessionIdea ?? activeSession.idea
+    setSessionIdea(nextIdea)
+
+    const updated: GenerationSession = {
+      ...activeSession,
+      updatedAt: now,
+      idea: nextIdea,
+      result: change.proposedResult,
+      evalSummary: promptEval.evaluateResult(change.proposedResult),
+      versions: nextVersions,
+    }
+    setActiveSession(updated)
+    setPendingChange(null)
+    void persistSession(updated)
+  }
+
+  function handleRejectPendingChange(): void {
+    setPendingChange(null)
   }
 
   async function handleMakeMoreSpecific(): Promise<void> {
@@ -336,16 +430,14 @@ export default function App() {
     setBusyAction('specific')
     setErrorMsg(null)
     try {
-      const nextLyrics = await pipeline.makeMoreSpecific(activeSession.result.lyrics, {
-        lockedLines: activeSession.result.lockedLines ?? [],
-        feedbackContext: activeSession.result.sunoFeedback
-          ? `SUNO FEEDBACK:\n${activeSession.result.sunoFeedback}`
-          : undefined,
+      const nextLyrics = await pipeline.makeMoreSpecific(activeSession.result.lyrics)
+      setPendingChange({
+        id: `chg_${Date.now()}`,
+        label: 'Make more specific',
+        source: 'refine',
+        baseResult: activeSession.result,
+        proposedResult: { ...activeSession.result, lyrics: nextLyrics },
       })
-      updateActiveResult(
-        { ...activeSession.result, lyrics: nextLyrics },
-        { label: 'Made more specific', source: 'refine' },
-      )
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Refinement failed.')
     } finally {
@@ -361,34 +453,16 @@ export default function App() {
       const nextLyrics = await pipeline.regenerateSection({
         lyrics: activeSession.result.lyrics,
         sectionTag,
-        lockedLines: activeSession.result.lockedLines ?? [],
       })
-      updateActiveResult(
-        { ...activeSession.result, lyrics: nextLyrics },
-        { label: `Regen ${sectionTag}`, source: 'section' },
-      )
+      setPendingChange({
+        id: `chg_${Date.now()}`,
+        label: `Regen ${sectionTag}`,
+        source: 'section',
+        baseResult: activeSession.result,
+        proposedResult: { ...activeSession.result, lyrics: nextLyrics },
+      })
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Section regeneration failed.')
-    } finally {
-      setBusyAction(null)
-    }
-  }
-
-  async function handleRunAbTest(): Promise<void> {
-    if (!activeSession || busyAction) return
-    setBusyAction('ab')
-    setErrorMsg(null)
-    try {
-      const ab = await pipeline.runAbExperiment({
-        idea: sessionIdea ?? activeSession.idea,
-        currentResult: activeSession.result,
-      })
-      updateActiveResult(ab.result, {
-        label: `A/B Winner: Variant ${ab.winner}`,
-        source: 'ab',
-      })
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'A/B test failed.')
     } finally {
       setBusyAction(null)
     }
@@ -399,14 +473,8 @@ export default function App() {
     setBusyAction('judge')
     setErrorMsg(null)
     try {
-      const evalSummary = promptEval.evaluateResult(activeSession.result)
-      const pct =
-        evalSummary.maxScore === 0
-          ? 0
-          : Math.round((evalSummary.score / evalSummary.maxScore) * 100)
       const judged = await judge.judge({
         result: activeSession.result,
-        localEvalLabel: `${pct}%`,
       })
       updateActiveResult({
         ...activeSession.result,
@@ -420,14 +488,14 @@ export default function App() {
         },
       })
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'LLM Judge failed.')
+      setErrorMsg(err instanceof Error ? err.message : 'AI Review failed.')
     } finally {
       setBusyAction(null)
     }
   }
 
   function handleUpdateSessionMeta(
-    patch: Partial<Pick<GenerationSession, 'tags' | 'takes'>>,
+    patch: Partial<Pick<GenerationSession, 'tags'>>,
   ): void {
     if (!activeSession) return
     const updated: GenerationSession = {
@@ -471,22 +539,21 @@ export default function App() {
     setBusyAction('chat')
     setErrorMsg(null)
     try {
-      const takes = activeSession.takes ?? []
-      const takesContext =
-        takes.length > 0
-          ? takes
-              .map((t) =>
-                [t.label, t.url ? `(${t.url})` : '', t.notes ? `— ${t.notes}` : '']
-                  .filter(Boolean)
-                  .join(' '),
-              )
-              .join('\n')
-          : undefined
-      return await pipeline.sendChat({
+      const { reply, proposedResult } = await pipeline.sendChatProposal({
         result: activeSession.result,
         message,
-        takesContext,
       })
+      if (proposedResult) {
+        setPendingChange({
+          id: `chg_${Date.now()}`,
+          label: 'Refine Chat rewrite',
+          source: 'refine',
+          baseResult: activeSession.result,
+          proposedResult,
+          summary: reply,
+        })
+      }
+      return reply
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Chat refinement failed.'
       setErrorMsg(msg)
@@ -641,14 +708,13 @@ export default function App() {
                   onSelectVersion={handleSelectVersion}
                   onMakeMoreSpecific={handleMakeMoreSpecific}
                   onRegenerateSection={handleRegenerateSection}
-                  onRunAbTest={handleRunAbTest}
                   onRunJudge={handleRunJudge}
                   onSendChat={handleSendChat}
                   onRegeneratePrompt={(idea) => {
                     const mode = idea.mode === 'rescue' || idea.rescue ? 'rescue' : 'generate'
-                    void runPipeline({ mode, idea })
+                    void runPipeline({ mode, idea, reviewAgainstActive: true })
                   }}
-                  onEditAsNewIdea={handleReusePrompt}
+                  onEditAsNewIdea={(idea) => handleReusePrompt(idea, true)}
                   busyAction={busyAction}
                 />
               ) : (
@@ -712,6 +778,11 @@ export default function App() {
         />
         <Route path="*" element={studioShell} />
       </Routes>
+      <ReviewChangesSheet
+        change={pendingChange}
+        onAccept={handleAcceptPendingChange}
+        onReject={handleRejectPendingChange}
+      />
       <PwaUpdateHost suppressed={running || isRecording} />
     </ErrorBoundary>
   )

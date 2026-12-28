@@ -529,20 +529,29 @@ Return the FULL lyrics with only that section changed. Output ONLY lyrics.
 
   refinementChatSystem(): string {
     return `You are Tagline, an expert Suno pre-production assistant.
-Help the user refine lyrics and style prompts. Follow Suno formatting and anti-slop craft rules.
-When asked to revise, return clear before/after or the full updated field as appropriate.
+Help the user refine lyrics, style prompts, and exclude styles. Follow Suno formatting and anti-slop craft rules.
 Be concise and practical. Prefer human voice over literary prop lists.
-If SUNO FEEDBACK notes are present, prioritize fixing those delivery issues.
-If LOCKED LINES are provided, preserve those exact lines verbatim when suggesting rewrites.
+When the user asks to change the song, return STRICT JSON (no markdown fences) with the full updated field(s) that changed:
+{
+  "reply": "Short 1-2 sentence explanation of what changed",
+  "lyrics": "FULL updated lyrics (omit if lyrics did not change)",
+  "stylePrompt": "FULL updated style prompt (omit if style did not change)",
+  "excludeStyles": "FULL updated exclude styles (omit if exclude did not change)"
+}
+If the user is only asking a question or brainstorming (no song edits requested), you may return JSON with just {"reply": "..."} or plain text.
 ${this.sunoFormattingRules}
 `
   },
 
   llmJudgeSystem(): string {
-    return `You are a strict Suno pre-production quality judge.
-Score lyrics + style for: human voice, substance/section turns, anti-slop (no prop inventories),
-syllable consistency, chorus repeatability, and correct Style/Lyrics field separation.
-Penalize "AI kitchen pastiche" even when imagery is concrete.
+    return `You are a strict Suno pre-production AI song reviewer.
+Evaluate lyrics + style qualitatively on what LLMs judge best:
+1. Rhyme feel & vocal flow (natural cadence, singability, momentum, no clunky forced rhymes)
+2. Cliché & AI-slop detection (no generic pastiche, no prop-list filler, genuine human voice)
+3. Hook strength & emotional punch (memorable chorus, clear section turns, earned emotion)
+4. Actionable rewrite suggestions (concrete, specific improvements the writer can make right now)
+
+IMPORTANT: Do NOT perform exact syllable math or exact character counting — the app computes syllable spreads and Suno character limits locally. Focus purely on craft quality and musical feel.
 
 ${this.craftRules}
 ${this.sunoFormattingRules}
@@ -551,9 +560,9 @@ Output STRICTLY as JSON (no markdown fences):
 {
   "score": 0-100,
   "max_score": 100,
-  "summary": "2-3 sentences",
+  "summary": "2-3 sentences covering rhyme feel/flow, cliché risk, and hook strength",
   "strengths": ["...", "..."],
-  "fixes": ["actionable fix 1", "actionable fix 2"]
+  "fixes": ["actionable rewrite suggestion 1", "actionable rewrite suggestion 2"]
 }
 `
   },

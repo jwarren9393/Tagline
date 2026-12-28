@@ -14,12 +14,12 @@ function stringList(value: unknown): string[] {
 
 export function formatJudgeDisplayNotes(result: LlmJudgeSummary): string {
   const pct = result.maxScore === 0 ? 0 : Math.round((result.score / result.maxScore) * 100)
-  const lines = [`LLM judge ${pct}%`, result.summary]
+  const lines = [`AI Review ${pct}%`, result.summary]
   if (result.strengths.length > 0) {
     lines.push(`Strengths: ${result.strengths.join('; ')}`)
   }
   if (result.fixes.length > 0) {
-    lines.push(`Fixes: ${result.fixes.join('; ')}`)
+    lines.push(`Suggestions: ${result.fixes.join('; ')}`)
   }
   return lines.join('\n').trim()
 }
@@ -28,14 +28,15 @@ export function createLlmJudgeResult(summary: LlmJudgeSummary): LlmJudgeResult {
   const pct = summary.maxScore === 0 ? 0 : Math.round((summary.score / summary.maxScore) * 100)
   return {
     ...summary,
-    label: `LLM judge ${pct}%`,
+    label: `AI Review ${pct}%`,
     toDisplayNotes: () => formatJudgeDisplayNotes(summary),
   }
 }
 
 /**
- * Optional LLM second opinion against the same craft + Suno rubric.
- * Optional LLM rubric judge for finished songs.
+ * Unified AI Review pass focused on rhyme feel & flow, cliché / AI-slop
+ * detection, hook strength & emotional punch, and actionable rewrite
+ * suggestions. Exact syllable math and character counts are handled locally.
  */
 export class LlmJudge {
   private readonly client: NanoGptClient
@@ -46,13 +47,13 @@ export class LlmJudge {
 
   async judge(params: {
     result: GenerationResult
-    localEvalLabel: string
+    localEvalLabel?: string
     model?: string
   }): Promise<LlmJudgeResult> {
-    const { result, localEvalLabel, model } = params
+    const { result, model } = params
     const raw = await this.client.chat({
       system: SystemPrompts.llmJudgeSystem(),
-      user: `LOCAL EVAL: ${localEvalLabel}
+      user: `TITLE: ${result.title.trim() || '(Untitled)'}
 
 STYLE:
 ${result.stylePrompt}

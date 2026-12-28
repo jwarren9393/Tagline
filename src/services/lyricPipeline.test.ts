@@ -289,12 +289,33 @@ Stay right here`
         lyrics: driftedLyrics,
         stylePrompt: kGoodStyle,
         excludeStyles: kGoodExclude,
-        sunoFeedback: 'Chorus rushed',
-        lockedLines: locks,
       },
       message: 'Tighten verse 1',
     })
-    expect(chatOut).toContain('Keep my exact jacket line')
+    expect(typeof chatOut).toBe('string')
+  })
+
+  it('parses structured Refine Chat proposal JSON when edits are returned', async () => {
+    const { client } = makeFakeClient(() =>
+      JSON.stringify({
+        reply: 'Tightened Verse 1 rhyme.',
+        lyrics: '[Verse 1]\nLeft my old coat by the front door\nNever looked back at the porch floor',
+      }),
+    )
+
+    const pipeline = new LyricPipeline(client)
+    const proposal = await pipeline.sendChatProposal({
+      result: {
+        title: 'Coat',
+        lyrics: '[Verse 1]\nLeft my coat on the chair\nI walked out into the cold air',
+        stylePrompt: kGoodStyle,
+        excludeStyles: kGoodExclude,
+      },
+      message: 'Make Verse 1 punchier',
+    })
+
+    expect(proposal.reply).toBe('Tightened Verse 1 rhyme.')
+    expect(proposal.proposedResult?.lyrics).toContain('porch floor')
   })
 
   it('runs A/B experiment reusing scenes/arc and keeps the higher PromptEval branch', async () => {
@@ -355,8 +376,8 @@ I rise above the fire to survive`
       localEvalLabel: '92%',
     })
 
-    expect(res.label).toBe('LLM judge 86%')
+    expect(res.label).toBe('AI Review 86%')
     expect(res.toDisplayNotes()).toContain('Strengths: Tight verse meter; Clear chorus hook')
-    expect(res.toDisplayNotes()).toContain('Fixes: Trim bridge by one line')
+    expect(res.toDisplayNotes()).toContain('Suggestions: Trim bridge by one line')
   })
 })

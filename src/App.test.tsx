@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import App from './App'
+import { ReviewChangesSheet, type PendingSongChange } from '@/components/ReviewChangesSheet'
+import { EvalPanel } from '@/components/EvalPanel'
 import { db, getApiKey, getSettings, upsertSession } from '@/db/taglineDb'
 import {
   kGoodLyricsFixture as kGoodLyrics,
@@ -177,9 +179,10 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     await user.click(screen.getByRole('button', { name: 'Velvet Porch' }))
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Save vibe' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'More actions' })).toBeInTheDocument()
     })
-    await user.click(screen.getByRole('button', { name: 'Save vibe' }))
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Save vibe' }))
 
     await waitFor(async () => {
       expect(await db.vibeVault.count()).toBe(1)
@@ -234,7 +237,7 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     )
   })
 
-  it('adds session tags and logs Suno takes inside Session', async () => {
+  it('renders simplified 2-tab Session workspace and mode-aware More menu without removed UI', async () => {
     const user = userEvent.setup()
     await upsertSession({
       id: 'meta-sess-1',
@@ -246,9 +249,26 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
         lyrics: kGoodLyrics,
         stylePrompt: kGoodStyle,
         excludeStyles: kGoodExclude,
+        notes: 'Pass summary note for testing.',
       },
       tags: [],
-      takes: [],
+    })
+    await upsertSession({
+      id: 'rescue-sess-1',
+      createdAt: '2026-12-27T01:00:00.000Z',
+      updatedAt: '2026-12-27T01:00:00.000Z',
+      idea: {
+        rawIdea: 'Rescue draft',
+        mode: 'rescue',
+        rescue: { lyrics: kGoodLyrics },
+      },
+      result: {
+        title: 'Rescued Freight',
+        lyrics: kGoodLyrics,
+        stylePrompt: kGoodStyle,
+        excludeStyles: kGoodExclude,
+      },
+      tags: ['rescue'],
     })
 
     render(
@@ -257,6 +277,7 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
       </MemoryRouter>,
     )
 
+    // Open New-mode session
     await user.click(screen.getByRole('link', { name: /history/i }))
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Freight Line' })).toBeInTheDocument()
@@ -264,20 +285,129 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     await user.click(screen.getByRole('button', { name: 'Freight Line' }))
 
     await waitFor(() => {
-      expect(screen.getByLabelText('Add tag')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Lyrics & Style' })).toBeInTheDocument()
     })
+    expect(screen.getByRole('button', { name: 'Refine Chat' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'AI Review' })).toBeInTheDocument()
+
+    // Removed features must be absent
+    expect(screen.queryByRole('button', { name: /Share Suno Pack/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /A\/B test/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Lines & Locks/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Diff$/i })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Takes & Links/i)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/Suno feedback notes/i)).not.toBeInTheDocument()
+
+    // Refine Chat copy should not mention locked lines or Suno feedback notes
+    await user.click(screen.getByRole('button', { name: 'Refine Chat' }))
+    expect(screen.queryByText(/locked lines/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Suno feedback notes/i)).not.toBeInTheDocument()
+
+    // Open More menu for New mode labels + Tags + Pass notes
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    expect(screen.getByRole('menuitem', { name: 'Export .tagline.json' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Save vibe' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Regenerate' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Edit as new idea' })).toBeInTheDocument()
+    expect(screen.getByText('Pass summary note for testing.')).toBeInTheDocument()
+
     await user.type(screen.getByLabelText('Add tag'), 'acoustic{Enter}')
     expect(screen.getByRole('button', { name: 'Remove tag acoustic' })).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Log take' }))
-    await user.type(screen.getByLabelText('Take label'), 'v2 softer drums')
-    await user.type(screen.getByLabelText('Suno take URL'), 'https://suno.com/song/abc123')
-    await user.click(screen.getByRole('button', { name: 'Save take' }))
+    // Switch to Rescue-mode session and verify mode-aware labels
+    await user.click(screen.getByRole('link', { name: /history/i }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Rescued Freight' })).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole('button', { name: 'Rescued Freight' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'More actions' })).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    expect(screen.getByRole('menuitem', { name: 'Re-rescue' })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Edit rescue paste' })).toBeInTheDocument()
+  })
 
-    expect(screen.getByText('v2 softer drums')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Link/i })).toHaveAttribute(
-      'href',
-      'https://suno.com/song/abc123',
+  it('supports ReviewChangesSheet Accept and Reject actions', async () => {
+    const user = userEvent.setup()
+    const change: PendingSongChange = {
+      id: 'chg_1',
+      label: 'Make more specific',
+      source: 'refine',
+      baseResult: {
+        title: 'Test Song',
+        lyrics: '[Verse 1]\nOld vague line',
+        stylePrompt: 'folk',
+        excludeStyles: '',
+      },
+      proposedResult: {
+        title: 'Test Song',
+        lyrics: '[Verse 1]\nNew concrete line',
+        stylePrompt: 'folk',
+        excludeStyles: '',
+      },
+      summary: 'Tightened Verse 1.',
+    }
+
+    let accepted: PendingSongChange | null = null
+    let rejected = false
+
+    const { rerender } = render(
+      <ReviewChangesSheet
+        change={change}
+        onAccept={(c) => {
+          accepted = c
+        }}
+        onReject={() => {
+          rejected = true
+        }}
+      />,
     )
+
+    expect(screen.getByRole('dialog', { name: 'Review Changes' })).toBeInTheDocument()
+    expect(screen.getByText('Old vague line')).toBeInTheDocument()
+    expect(screen.getByText('New concrete line')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Accept' }))
+    expect(accepted).not.toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Reject' }))
+    expect(rejected).toBe(true)
+
+    rerender(
+      <ReviewChangesSheet
+        change={null}
+        onAccept={() => {}}
+        onReject={() => {}}
+      />,
+    )
+    expect(screen.queryByRole('dialog', { name: 'Review Changes' })).not.toBeInTheDocument()
+  })
+
+  it('renders unified collapsible AI Review inside EvalPanel', async () => {
+    const user = userEvent.setup()
+    render(
+      <EvalPanel
+        llmJudge={{
+          score: 88,
+          maxScore: 100,
+          summary: 'Strong hook and natural phrasing.',
+          strengths: ['Earworm chorus'],
+          fixes: ['Tighten verse 2 rhyme'],
+          ranAt: '2026-12-28T00:00:00.000Z',
+        }}
+        onRunJudge={() => {}}
+      />,
+    )
+
+    expect(screen.getByText('88%')).toBeInTheDocument()
+    expect(screen.getByText('Strong hook and natural phrasing.')).toBeInTheDocument()
+    expect(screen.queryByText('PromptEval')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Collapse AI Review' }))
+    expect(screen.queryByText('Strong hook and natural phrasing.')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Expand AI Review' }))
+    expect(screen.getByText('Strong hook and natural phrasing.')).toBeInTheDocument()
   })
 })

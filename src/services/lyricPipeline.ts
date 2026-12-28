@@ -1430,26 +1430,18 @@ ${lyrics}`,
   async sendChat(params: {
     result: GenerationResult
     message: string
-    takesContext?: string
     onToken?: TokenCallback
     cancelToken?: PipelineCancellationToken
     model?: string
   }): Promise<string> {
-    const lockedLines = params.result.lockedLines ?? []
-    const locksBlock = LineLockService.formatLocksPromptBlock(lockedLines)
     const contextParts = [
       params.result.title.trim() ? `TITLE: ${params.result.title.trim()}` : '',
       `STYLE:\n${params.result.stylePrompt}`,
       params.result.excludeStyles.trim() ? `EXCLUDE:\n${params.result.excludeStyles}` : '',
       `CURRENT LYRICS:\n${params.result.lyrics}`,
-      params.result.sunoFeedback?.trim()
-        ? `SUNO FEEDBACK:\n${params.result.sunoFeedback.trim()}`
-        : '',
-      params.takesContext?.trim() ? `TAKES & LINKS:\n${params.takesContext.trim()}` : '',
-      locksBlock,
     ].filter(Boolean)
 
-    const out = await this.client.chat({
+    return this.client.chat({
       system: SystemPrompts.refinementChatSystem(),
       user: `${contextParts.join('\n\n')}\n\nUSER: ${params.message.trim()}`,
       temperature: 0.7,
@@ -1457,7 +1449,62 @@ ${lyrics}`,
       cancelToken: params.cancelToken,
       onToken: params.onToken,
     })
-    return LineLockService.restoreLockedLines(out, lockedLines)
+  }
+
+  async sendChatProposal(params: {
+    result: GenerationResult
+    message: string
+    onToken?: TokenCallback
+    cancelToken?: PipelineCancellationToken
+    model?: string
+  }): Promise<{
+    reply: string
+    proposedResult: GenerationResult | null
+  }> {
+    const raw = await this.sendChat(params)
+    const stripped = stripMarkdownFences(raw)
+    try {
+      const parsed = extractJsonObject(raw)
+      const reply = asString(parsed.reply) || 'Proposed changes are ready to review.'
+      const nextLyrics =
+        typeof parsed.lyrics === 'string' && parsed.lyrics.trim().length > 0
+          ? parsed.lyrics.trim()
+          : params.result.lyrics
+      const nextStyle =
+        typeof parsed.stylePrompt === 'string' && parsed.stylePrompt.trim().length > 0
+          ? parsed.stylePrompt.trim()
+          : typeof parsed.style === 'string' && parsed.style.trim().length > 0
+            ? parsed.style.trim()
+            : params.result.stylePrompt
+      const nextExclude =
+        typeof parsed.excludeStyles === 'string'
+          ? parsed.excludeStyles.trim()
+          : typeof parsed.exclude_styles === 'string'
+            ? parsed.exclude_styles.trim()
+            : params.result.excludeStyles
+
+      const changed =
+        nextLyrics !== params.result.lyrics ||
+        nextStyle !== params.result.stylePrompt ||
+        nextExclude !== params.result.excludeStyles
+
+      return {
+        reply,
+        proposedResult: changed
+          ? {
+              ...params.result,
+              lyrics: nextLyrics,
+              stylePrompt: nextStyle,
+              excludeStyles: nextExclude,
+            }
+          : null,
+      }
+    } catch {
+      return {
+        reply: stripped,
+        proposedResult: null,
+      }
+    }
   }
 
   feedbackFor(lyrics: string): LyricFeedback {

@@ -32,6 +32,13 @@ export const SyllableAnalyzer = {
     return count
   },
 
+  isAdLibOnlyLine(line: string): boolean {
+    const trimmed = line.trim()
+    if (trimmed.length === 0) return false
+    const withoutParens = trimmed.replace(parenRe, ' ').replace(/[^\w\s']/g, ' ').trim()
+    return withoutParens.length === 0
+  },
+
   countLine(line: string): number {
     const cleaned = line.replace(parenRe, ' ').replace(/[^\w\s']/g, ' ')
     const words = cleaned.split(nonWordRe).filter((w) => w.trim().length > 0)
@@ -88,7 +95,10 @@ export const SyllableAnalyzer = {
         continue
       }
       if (currentTag === null) continue
-      currentCounts.push(this.countLine(line))
+      if (this.isAdLibOnlyLine(line)) continue
+      const count = this.countLine(line)
+      if (count === 0) continue
+      currentCounts.push(count)
     }
     flush()
 
@@ -135,8 +145,11 @@ export const SyllableAnalyzer = {
         flush()
         continue
       }
+      if (this.isAdLibOnlyLine(line)) continue
+      const count = this.countLine(line)
+      if (count === 0) continue
       currentIndices.push(i)
-      currentCounts.push(this.countLine(line))
+      currentCounts.push(count)
     }
     flush()
     return result
