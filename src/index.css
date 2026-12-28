@@ -1,0 +1,40 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="studio"] {
+  --ink: #12151a;
+  --ink-elevated: #1a1f27;
+  --ink-soft: #242b36;
+  --line: #343d4c;
+  --text: #e8edf5;
+  --text-muted: #9aa6b8;
+  --amber: #e8a54b;
+  --amber-dim: #b87a2e;
+  --mint: #6fcfb0;
+  --danger: #e57373;
+  --font-display: "Fraunces", Georgia, serif;
+  --font-sans: "Source Sans 3", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+@theme inline {
+  --color-ink: var(--ink);
+  --color-ink-elevated: var(--ink-elevated);
+  --color-ink-soft: var(--ink-soft);
+  --color-line: var(--line);
+  --color-text: var(--text);
+  --color-text-muted: var(--text-muted);
+  --color-amber: var(--amber);
+  --color-amber-dim: var(--amber-dim);
+  --color-mint: var(--mint);
+  --color-danger: var(--danger);
+  --font-display: var(--font-display);
+  --font-sans: var(--font-sans);
+}
+
+html,
+body {
+  background-color: var(--ink);
+  color: var(--text);
+  font-family: var(--font-sans);
+  min-height: 100dvh;
+}

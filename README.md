@@ -1,0 +1,37 @@
+# Tagline
+
+**Standalone, mobile-first Progressive Web App (PWA) for Suno AI songwriting pre-production, lyric rescue, and songwriting drafts.**
+
+Tagline turns rough song ideas into Suno-ready lyrics and front-loaded Style prompts through a multi-pass songwriting workflow, rescues weak or cliché-heavy lyrics while preserving structure and intent, and gives songwriters a local-first mobile studio with drafts, metronome, rhyme tools, and voice memos.
+
+## Architecture
+
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, `vite-plugin-pwa` (prompt-mode updates), React Router
+- **Local Storage:** IndexedDB via Dexie (`tagline_pwa`) with portable `.tagline.json` export/import & universal backup (no cloud sync)
+- **Hosting & API Proxy:** Single Cloudflare Worker (`worker/index.ts`) serving both the SPA static assets and `/api/*` routes
+- **Testing & Linting:** Vitest, Testing Library, `happy-dom`, `fake-indexeddb`, `oxlint`
+
+## Development
+
+```bash
+npm install
+npm run dev        # Start Vite dev server on http://localhost:5175
+npm test           # Run unit and component tests
+npm run lint       # Run oxlint
+npm run build      # Type-check and build production PWA bundle
+npm run preview    # Preview production bundle on http://localhost:4175
+npm run deploy     # Build and deploy Cloudflare Worker
+```
+
+## Roadmap
+
+- **Phase 0 (Complete):** Repository setup, PWA scaffold, Cloudflare Worker with static assets and `/api/health`.
+- **Phase 1:** Core lyric craft prompts & analysis engine, Dexie database & `.tagline.json` backups, NanoGPT SSE streaming client, model catalog, and dark studio theme.
+- **Phase 2:** Multi-pass Generate & Lyric Rescue pipeline, Results power-ups (Lines & Locks, Version History, Diff View, EvalPanel, Suno limits), and History.
+- **Phase 3:** Cloudflare Worker proxy endpoints for MusicBrainz, Deezer, and Genius + Inspiration DNA intake.
+- **Phase 4:** Songwriting Tab (drafts, flow check, rhyme helper, boneyard, Web Audio metronome + tap tempo, voice memos), PWA polish, accessibility contrast tests, and final cleanup.
+
+## Documentation
+
+- [`PROJECT_REFERENCE.md`](PROJECT_REFERENCE.md) — Architecture, data model, Worker routes, and technical details
+- [`AGENTS.md`](AGENTS.md) — Agent workflow, conventions, and commands

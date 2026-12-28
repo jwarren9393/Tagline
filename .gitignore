@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Cloudflare Wrangler
+.wrangler/
+
+# Environment & local secrets
+.env
+.env.*
+
+# Temporary reference files (never commit)
+_ref/
+
+# Logs & misc
+*.log
+.DS_Store
+Thumbs.db
+coverage/

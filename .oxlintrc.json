@@ -1,0 +1,9 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "react"],
+  "ignorePatterns": ["dist/**", "node_modules/**", "_ref/**", "worker-configuration.d.ts"],
+  "rules": {
+    "no-unused-vars": "warn",
+    "eqeqeq": "error"
+  }
+}

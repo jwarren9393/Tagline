@@ -1,0 +1,16 @@
+# Cloudflare Pages headers (ignored by other hosts). The app's files have content hashes in their
+# names, so they can be cached forever; the entry points must always be re-checked so that a new
+# version is noticed.
+/index.html
+  Cache-Control: no-cache
+/sw.js
+  Cache-Control: no-cache
+/registerSW.js
+  Cache-Control: no-cache
+/manifest.webmanifest
+  Cache-Control: no-cache
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
