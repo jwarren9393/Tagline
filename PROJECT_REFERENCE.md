@@ -4,7 +4,7 @@
 >
 > **Agent guide:** [`AGENTS.md`](AGENTS.md) · **User guide:** [`README.md`](README.md)
 >
-> **Last updated:** 2026-12-27 · **Phase:** 1 (Core Craft Brain, Data Layer, Backups & NanoGPT Client) · **Tests:** 36
+> **Last updated:** 2026-12-27 · **Phase:** 2 (Multi-Pass Pipeline, Lyric Rescue, Results Power-Ups & History) · **Tests:** 48
 
 ---
 
@@ -22,7 +22,7 @@
 
 ---
 
-## 2. Current architecture (Phase 1)
+## 2. Current architecture (Phase 2)
 
 ```
 Tagline/
@@ -37,14 +37,14 @@ Tagline/
 │   ├── favicon.png
 │   └── icons/                  # 192px, 512px, 512px maskable PWA icons
 ├── worker/
-│   ├── index.ts                # GET /api/health, stateless /api/nanogpt/* proxy routes, 404 on unknown /api/*, ASSETS fallback
+│   ├── index.ts                # GET /api/health, stateless /api/nanogpt/* proxy routes (slashed ID safe), 404 on unknown /api/*, ASSETS fallback
 │   └── index.test.ts           # Worker unit tests (7 tests)
 └── src/
-    ├── main.tsx · App.tsx · index.css
-    ├── App.test.tsx            # Studio home & Settings UI tests
+    ├── main.tsx · App.tsx · index.css # Single-shell nav (New Song / Lyric Rescue / Songwriting / Session) + isolated intake states
+    ├── App.test.tsx            # Studio shell, Settings & intake isolation tests (3 tests)
     ├── test/setup.ts           # fake-indexeddb + @testing-library/jest-dom
     ├── types/
-    │   ├── tagline.ts          # Shared song, session, draft, memo, settings, and craft types
+    │   ├── tagline.ts          # Song, session, pipeline pass, version, judge, A/B, draft, memo, settings types
     │   └── nanogptCatalog.ts   # Catalog model info, credits, usage windows, runtime stats, filters
     ├── prompts/
     │   └── systemPrompts.ts    # Verbatim multi-pass songwriting & rescue prompts + few-shot examples
@@ -55,7 +55,7 @@ Tagline/
     ├── db/
     │   └── taglineDb.ts        # Dexie `tagline_pwa` (sessions cap 200, vibeVault, drafts, voiceMemos, kv)
     ├── backup/
-    │   ├── exportService.ts    # tagline.session / tagline.history / tagline.backup envelopes & DB upsert import
+    │   ├── exportService.ts    # tagline.session / tagline.history / tagline.backup envelopes & Suno pack
     │   └── exportService.test.ts
     ├── services/
     │   ├── syllableAnalyzer.ts # Heuristic English syllable counter + section consistency & outlier analysis
@@ -65,16 +65,30 @@ Tagline/
     │   ├── lineLockService.ts  # Line parsing, prompt lock blocks, and post-rewrite restore
     │   ├── sunoLimits.ts       # Live Style/Exclude/Lyrics character gauges
     │   ├── trackMatch.ts       # Strict title/artist matcher & junk-cover filter
+    │   ├── diffService.ts      # LCS line diff, unified formatter, section tag extraction & revertSection
+    │   ├── versionHistory.ts   # SongVersion snapshot helpers (cap 20, keeps initial + recent 19)
+    │   ├── diffAndVersions.test.ts # Diff, revert & version cap tests (3 tests)
+    │   ├── llmJudge.ts         # Optional LLM rubric judge + display formatting
+    │   ├── lyricPipeline.ts    # Generate & Lyric Rescue multi-pass pipeline, Split-Model, streaming, cancel/resume, A/B, Refine, Chat
+    │   ├── lyricPipeline.test.ts # Pipeline, Split-Model, cancel/resume, locks, A/B & judge tests (8 tests)
     │   ├── craftEngines.test.ts
     │   ├── nanogptClient.ts    # fetch + ReadableStream SSE, AbortController, non-stream fallback
     │   ├── nanogptClient.test.ts
     │   ├── nanogptCatalogService.ts # Live catalog, credits/usage, session-cached runtime stats + proxy fallback
     │   └── nanogptCatalogService.test.ts
     ├── components/
-    │   ├── BrowseModelsSheet.tsx # Searchable, filterable model picker with favorites & runtime stats
-    │   └── CreditsSheet.tsx      # USD/NANO balances & subscription usage bars
+    │   ├── AutoGrowTextarea.tsx     # Auto-growing multiline textarea (no nested mobile scroll traps)
+    │   ├── BrowseModelsSheet.tsx    # Searchable, filterable model picker with favorites & runtime stats
+    │   ├── CreditsSheet.tsx         # USD/NANO balances & subscription usage bars
+    │   ├── DiffPanel.tsx            # Before/after diff vs Original/Initial/Previous/A-B, Copy Diff, Revert Section
+    │   ├── EvalPanel.tsx            # PromptEval score/checks, LLM Judge display, Suno feedback notes
+    │   ├── IntakeForms.tsx          # NewSongIntake & RescueIntake forms
+    │   ├── LinesAndLocksPanel.tsx   # Per-line syllable pills, cliché highlights & verbatim lock toggles
+    │   ├── PipelineProgressCard.tsx # Throttled live SSE preview, Cancel & Resume from failed pass
+    │   └── ResultsWorkspace.tsx     # Editable Lyrics/Style/Exclude/Title, Undo/Redo, versions, share/export, chat
     └── screens/
-        └── SettingsScreen.tsx    # API key, Subscription/PAYG toggle, Split-Model Mode, universal backup UI
+        ├── HistoryScreen.tsx   # Search, filter (All/Pinned/Rescue), open/pin/delete/reuse, import/export
+        └── SettingsScreen.tsx  # API key, Subscription/PAYG toggle, Split-Model Mode, universal backup UI
 ```
 
 ---
@@ -114,14 +128,14 @@ Tagline/
 
 ## 4. Planned architecture & phased roadmap
 
-### Phase 1: Core Craft Brain, Data Layer, Backups & NanoGPT Client
+### Phase 1: Core Craft Brain, Data Layer, Backups & NanoGPT Client ✅ Complete
 - Verbatim craft prompts & datasets (`src/prompts/systemPrompts.ts`, `src/data/clicheFamilies.ts`, `genreTemplates.ts`, `evalFixtures.ts`).
 - Craft analysis & evaluation (`syllableAnalyzer.ts`, `clicheDetector.ts`, `promptEval.ts`, `lineLockService.ts`, `sunoLimits.ts`, `trackMatch.ts`) with `promptEval.test.ts` gate (**good ≥ 85%**, **bad < 65%**).
 - Dexie database `tagline_pwa`: `sessions` (cap 200, dropping oldest unpinned), `vibeVault`, `drafts`, `voiceMemos` (`Blob`), `kv`.
 - Portable `.tagline.json` export/import envelopes (`tagline.session`, `tagline.history`, `tagline.backup`).
 - NanoGPT client (`fetch` + `ReadableStream` SSE streaming, `AbortController`, non-stream fallback, Subscription vs Pay-as-you-go, Split-Model routing) + live catalog, credits/usage, runtime stats, favorites, and dark studio theme.
 
-### Phase 2: Multi-Pass Pipeline, Lyric Rescue, Results Power-Ups & History
+### Phase 2: Multi-Pass Pipeline, Lyric Rescue, Results Power-Ups & History ✅ Complete
 - Full **Generate** (`inspiration` → `scenes` → `arc` → `draft` → `cliche` → `optimize` → `style`) and **Lyric Rescue** (`diagnose` → `rewrite` → `cliche` → `optimize` → `style`) with streaming, checkpointing, Cancel & Resume, Split-Model routing, and Rescue constraint flags.
 - Post-generate tools: `makeMoreSpecific`, `regenerateSection`, `sendChat`, `LlmJudge`, `runAbExperiment`.
 - Mobile-first single-shell navigation (**New Song / Lyric Rescue / Songwriting / Session** + History + Settings) with isolated intake states.

@@ -94,14 +94,63 @@ export interface LockedLine {
   readonly text: string
 }
 
+export type PassStatus = 'pending' | 'running' | 'done' | 'failed' | 'cancelled'
+
+export interface PipelinePass {
+  readonly id: string
+  readonly label: string
+  readonly description: string
+  readonly status: PassStatus
+  readonly output: string
+  readonly error?: string
+  readonly modelUsed?: string
+}
+
+export interface SongVersion {
+  readonly id: string
+  readonly label: string
+  readonly createdAt: string
+  readonly title: string
+  readonly lyrics: string
+  readonly stylePrompt: string
+  readonly excludeStyles: string
+  readonly notes?: string
+  readonly source?: 'initial' | 'edit' | 'refine' | 'section' | 'chat' | 'ab' | 'revert' | 'rescue'
+}
+
+export interface AbVariant {
+  readonly label: string
+  readonly title: string
+  readonly lyrics: string
+  readonly stylePrompt: string
+  readonly excludeStyles: string
+  readonly notes?: string
+  readonly evalScore: number
+  readonly evalMaxScore: number
+  readonly evalPct: number
+  readonly createdAt: string
+}
+
+export interface LlmJudgeSummary {
+  readonly score: number
+  readonly maxScore: number
+  readonly summary: string
+  readonly strengths: readonly string[]
+  readonly fixes: readonly string[]
+  readonly ranAt: string
+}
+
 export interface GenerationResult {
   title: string
   lyrics: string
   stylePrompt: string
   excludeStyles: string
   notes?: string
-  passArtifacts?: Record<string, unknown>
+  passArtifacts?: Record<string, string>
   lockedLines?: LockedLine[]
+  sunoFeedback?: string
+  llmJudge?: LlmJudgeSummary | null
+  abVariants?: AbVariant[]
   [key: string]: unknown
 }
 
@@ -127,6 +176,7 @@ export interface GenerationSession {
   idea: SongIdea
   result: GenerationResult
   evalSummary?: EvalSummary | null
+  versions?: SongVersion[]
   pinned?: boolean
   tags?: string[]
   [key: string]: unknown

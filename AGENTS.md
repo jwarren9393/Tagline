@@ -27,8 +27,8 @@ Living document for AI agents working on this repository. **Update `AGENTS.md`, 
 |-------|-------|--------|
 | Phase 0 | Deprecate old repo, create `Tagline` repo, PWA + Cloudflare Worker scaffold, initial live deploy | ✅ Complete |
 | Phase 1 | Core craft brain (`systemPrompts`, `clicheFamilies`, `genreTemplates`, `evalFixtures`, analyzers, `promptEval`), Dexie DB + `.tagline.json` backups, NanoGPT SSE client + catalog/settings + studio theme | ✅ Complete |
-| Phase 2 | Multi-pass Generate & Lyric Rescue pipeline (streaming, checkpoint/resume, split-model, line locking), post-generate tools (A/B, Judge, Refine), mobile-first UI & Results power-ups | ⬜ Next |
-| Phase 3 | Worker proxy routes (`/api/dna/musicbrainz`, `/api/dna/deezer`, `/api/dna/genius`) & Inspiration DNA integration | ⬜ Pending |
+| Phase 2 | Multi-pass Generate & Lyric Rescue pipeline (streaming, checkpoint/resume, split-model, line locking), post-generate tools (A/B, Judge, Refine), mobile-first UI & Results power-ups | ✅ Complete |
+| Phase 3 | Worker proxy routes (`/api/dna/musicbrainz`, `/api/dna/deezer`, `/api/dna/genius`) & Inspiration DNA integration | ⬜ Next |
 | Phase 4 | Songwriting Tab (auto-save drafts, flow check, rhymes, boneyard, Web Audio metronome + tap tempo, MediaRecorder voice memos), PWA polish & accessibility contrast tests, cleanup & final standalone doc scrub | ⬜ Pending |
 
 ## Commands

@@ -1,0 +1,1419 @@
+import { getSettings, resolveFastModel } from '@/db/taglineDb'
+import { SystemPrompts } from '@/prompts/systemPrompts'
+import { ClicheDetector } from '@/services/clicheDetector'
+import { LineLockService } from '@/services/lineLockService'
+import {
+  NanoGptClient,
+  PipelineCancellationToken,
+  PipelineCancelledError,
+  extractJsonObject,
+  type TokenCallback,
+} from '@/services/nanogptClient'
+import { promptEval } from '@/services/promptEval'
+import { SyllableAnalyzer } from '@/services/syllableAnalyzer'
+import type {
+  AbVariant,
+  GenerationResult,
+  InspirationDna,
+  LockedLine,
+  LyricFeedback,
+  LyricRescueInput,
+  PipelinePass,
+  SongIdea,
+} from '@/types/tagline'
+
+export type PassProgressCallback = (passes: PipelinePass[]) => void
+export type ArtifactsCallback = (artifacts: Record<string, string>) => void
+
+const STREAM_THROTTLE_MS = 60
+
+export function stripMarkdownFences(text: string): string {
+  let t = text.trim()
+  if (t.startsWith('```')) {
+    const firstNl = t.indexOf('\n')
+    if (firstNl > 0) t = t.slice(firstNl + 1)
+    if (t.endsWith('```')) {
+      t = t.slice(0, t.length - 3)
+    }
+  }
+  return t.trim()
+}
+
+function truncateText(s: string, max: number): string {
+  if (s.length <= max) return s
+  return s.slice(0, max).trim()
+}
+
+function asString(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function asStringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value.map((v) => String(v).trim()).filter((s) => s.length > 0)
+}
+
+export function resolveRescueFlags(input: LyricRescueInput): {
+  preserveStructureStrictly: boolean
+  tightenVerseLength: boolean
+  rewriteChorus: boolean
+} {
+  return {
+    preserveStructureStrictly: input.preserveStructureStrictly ?? true,
+    tightenVerseLength: input.tightenVerseLength ?? false,
+    rewriteChorus: input.rewriteChorus ?? false,
+  }
+}
+
+export function activeRescueConstraintLabels(input: LyricRescueInput): string[] {
+  const flags = resolveRescueFlags(input)
+  const labels: string[] = []
+  labels.push(
+    flags.preserveStructureStrictly ? 'Strict structure' : 'Flexible structure',
+  )
+  if (flags.tightenVerseLength) labels.push('Tighten verses')
+  if (flags.rewriteChorus) labels.push('Rewrite chorus')
+  return labels
+}
+
+/**
+ * Formats the ACTIVE RESCUE CONSTRAINTS block passed into diagnose, rewrite,
+ * anti-slop, and optimize passes.
+ */
+export function constraintsPromptBlock(input: LyricRescueInput): string {
+  const flags = resolveRescueFlags(input)
+  const lines = ['ACTIVE RESCUE CONSTRAINTS (mandatory):']
+  if (flags.preserveStructureStrictly) {
+    lines.push(
+      '- PRESERVE STRUCTURE STRICTLY: keep the exact section order, section tags, and approximate line counts per section.',
+    )
+  } else {
+    lines.push(
+      '- FLEXIBLE STRUCTURE: you may trim or adjust line counts and tighten sections where it improves groove and impact.',
+    )
+  }
+  if (flags.tightenVerseLength) {
+    lines.push(
+      '- TIGHTEN VERSE LENGTH: compress wordy verse lines toward ~6–8 syllables where natural without losing the story.',
+    )
+  }
+  if (flags.rewriteChorus) {
+    lines.push(
+      '- REWRITE CHORUS: invent a stronger, shorter, concrete hook for this song (do not recycle weak or cliché chorus lines).',
+    )
+  } else {
+    lines.push(
+      '- KEEP CHORUS IDENTITY: if the existing chorus hook works and is not cliché, keep or lightly sharpen it.',
+    )
+  }
+  return lines.join('\n')
+}
+
+export function hasInspirationSource(idea: SongIdea): boolean {
+  const insp = idea.inspiration
+  if (!insp) return false
+  return (
+    asString(insp.artist).length > 0 ||
+    asString(insp.songTitle).length > 0 ||
+    asString(insp.pastedExcerpt).length > 0 ||
+    asString(insp.summary).length > 0
+  )
+}
+
+export function isRescueInputValid(input: LyricRescueInput): boolean {
+  return input.lyrics.trim().length >= 40
+}
+
+export function formatIdeaPromptBlock(idea: SongIdea): string {
+  const lines: string[] = [`SONG IDEA:\n${idea.rawIdea.trim()}`]
+  if (idea.titleHint?.trim()) lines.push(`\nTITLE HINT: ${idea.titleHint.trim()}`)
+  if (idea.genre) {
+    lines.push(
+      `\nGENRE: ${idea.genre.label}`,
+      `STRUCTURE HINT: ${idea.genre.structureHint}`,
+      `VERSE SYLLABLES: ${idea.genre.verseSyllables}`,
+      `CHORUS SYLLABLES: ${idea.genre.chorusSyllables}`,
+    )
+    if (idea.genre.notes?.trim()) lines.push(`GENRE NOTES: ${idea.genre.notes.trim()}`)
+  }
+  if (idea.moods && idea.moods.length > 0) {
+    lines.push(`\nMOODS: ${idea.moods.join(', ')}`)
+  }
+  if (typeof idea.targetBpm === 'number' && Number.isFinite(idea.targetBpm)) {
+    lines.push(`\nTARGET BPM: ${Math.round(idea.targetBpm)}`)
+  }
+  if (idea.referenceVibes?.trim()) {
+    lines.push(`\nREFERENCE VIBES: ${idea.referenceVibes.trim()}`)
+  }
+  if (idea.constraints?.trim()) {
+    lines.push(`\nCONSTRAINTS: ${idea.constraints.trim()}`)
+  }
+  const dna = idea.inspiration
+  if (dna) {
+    const dnaParts: string[] = []
+    if (dna.artist?.trim() || dna.songTitle?.trim()) {
+      dnaParts.push(
+        `Reference: ${[dna.artist?.trim(), dna.songTitle?.trim()].filter(Boolean).join(' — ')}`,
+      )
+    }
+    if (dna.summary?.trim()) dnaParts.push(`Summary: ${dna.summary.trim()}`)
+    if (dna.sonicPalette?.length) dnaParts.push(`Sonic palette: ${dna.sonicPalette.join(', ')}`)
+    if (dna.lyricCraft?.length) dnaParts.push(`Lyric craft: ${dna.lyricCraft.join(', ')}`)
+    if (dna.thematicTerritory?.length) {
+      dnaParts.push(`Thematic territory: ${dna.thematicTerritory.join(', ')}`)
+    }
+    if (dna.vocalCharacter?.trim()) dnaParts.push(`Vocal: ${dna.vocalCharacter.trim()}`)
+    if (dna.productionHints?.trim()) dnaParts.push(`Production: ${dna.productionHints.trim()}`)
+    if (dna.styleSeedHints?.trim()) dnaParts.push(`Style seed hints: ${dna.styleSeedHints.trim()}`)
+    if (dna.avoidCopying?.length) dnaParts.push(`AVOID COPYING: ${dna.avoidCopying.join('; ')}`)
+    if (typeof dna.audioProfile?.bpm === 'number' && Number.isFinite(dna.audioProfile.bpm)) {
+      dnaParts.push(`Measured BPM: ${Math.round(dna.audioProfile.bpm)}`)
+    }
+    if (dnaParts.length > 0) {
+      lines.push(`\nINSPIRATION DNA (abstract formula only — NEVER copy):\n${dnaParts.join('\n')}`)
+    }
+  }
+  return lines.join('\n')
+}
+
+export function formatRescuePromptBlock(input: LyricRescueInput): string {
+  const lines: string[] = []
+  if (input.title?.trim()) lines.push(`ORIGINAL TITLE: ${input.title.trim()}`)
+  if (input.creatorNotes?.trim()) lines.push(`CREATOR INTENT / NOTES:\n${input.creatorNotes.trim()}`)
+  if (typeof input.targetBpm === 'number' && Number.isFinite(input.targetBpm)) {
+    lines.push(`TARGET BPM: ${Math.round(input.targetBpm)}`)
+  }
+  lines.push(constraintsPromptBlock(input))
+  if (input.stylePrompt?.trim()) lines.push(`ORIGINAL STYLE:\n${input.stylePrompt.trim()}`)
+  if (input.excludeStyles?.trim()) lines.push(`ORIGINAL EXCLUDE:\n${input.excludeStyles.trim()}`)
+  lines.push(`ORIGINAL LYRICS TO RESCUE:\n${input.lyrics.trim()}`)
+  return lines.join('\n\n')
+}
+
+/**
+ * Returns the ID of the first failed or cancelled pass so callers can resume cleanly.
+ */
+export function findRetryPassId(passes: readonly PipelinePass[]): string | null {
+  const failed = passes.find((p) => p.status === 'failed' || p.status === 'cancelled')
+  return failed ? failed.id : null
+}
+
+export interface GenerateOptions {
+  idea: SongIdea
+  onProgress?: PassProgressCallback
+  onArtifacts?: ArtifactsCallback
+  primaryModel?: string
+  fastModel?: string
+  resumeFromPassId?: string | null
+  existingArtifacts?: Record<string, string>
+  cancelToken?: PipelineCancellationToken
+  lockedLines?: readonly LockedLine[]
+}
+
+export interface RescueOptions {
+  input: LyricRescueInput
+  onProgress?: PassProgressCallback
+  onArtifacts?: ArtifactsCallback
+  primaryModel?: string
+  fastModel?: string
+  resumeFromPassId?: string | null
+  existingArtifacts?: Record<string, string>
+  cancelToken?: PipelineCancellationToken
+  lockedLines?: readonly LockedLine[]
+}
+
+export interface AbExperimentResult {
+  winner: 'A' | 'B'
+  result: GenerationResult
+  variants: AbVariant[]
+}
+
+function createThrottledTokenUpdater(
+  apply: (accumulated: string) => void,
+  intervalMs = STREAM_THROTTLE_MS,
+): (accumulated: string) => void {
+  let lastEmit = 0
+  let latest = ''
+  let timer: ReturnType<typeof setTimeout> | null = null
+
+  return (accumulated: string) => {
+    latest = accumulated
+    const now = Date.now()
+    if (now - lastEmit >= intervalMs) {
+      if (timer !== null) {
+        clearTimeout(timer)
+        timer = null
+      }
+      lastEmit = now
+      apply(latest)
+      return
+    }
+    if (timer === null) {
+      timer = setTimeout(() => {
+        timer = null
+        lastEmit = Date.now()
+        apply(latest)
+      }, intervalMs - (now - lastEmit))
+    }
+  }
+}
+
+/**
+ * Multi-pass lyric + style generation & Lyric Rescue pipeline for Suno.
+ * Ported faithfully from lyric_pipeline.dart.
+ */
+export class LyricPipeline {
+  private readonly client: NanoGptClient
+
+  constructor(client: NanoGptClient = new NanoGptClient()) {
+    this.client = client
+  }
+
+  static initialPasses(withInspiration = false): PipelinePass[] {
+    return [
+      ...(withInspiration
+        ? [
+            {
+              id: 'inspiration',
+              label: 'Inspiration DNA',
+              description: 'Abstract sonic + craft formula (never a copy)',
+              status: 'pending' as const,
+              output: '',
+            },
+          ]
+        : []),
+      {
+        id: 'scenes',
+        label: 'Voice & brief',
+        description: 'Extract voice, conflict, and a few optional details',
+        status: 'pending',
+        output: '',
+      },
+      {
+        id: 'arc',
+        label: 'Story arc',
+        description: 'Outline emotional/story arc and section jobs',
+        status: 'pending',
+        output: '',
+      },
+      {
+        id: 'draft',
+        label: 'Draft lyrics',
+        description: 'Write singable lyrics with rhyme + structure tags',
+        status: 'pending',
+        output: '',
+      },
+      {
+        id: 'cliche',
+        label: 'Anti-slop pass',
+        description: 'Kill pastiche; keep voice, rhyme, and substance',
+        status: 'pending',
+        output: '',
+      },
+      {
+        id: 'optimize',
+        label: 'Suno optimize',
+        description: 'Final meter, rhyme, and delivery polish',
+        status: 'pending',
+        output: '',
+      },
+      {
+        id: 'style',
+        label: 'Style prompt',
+        description: 'Build front-loaded Style + Exclude Styles',
+        status: 'pending',
+        output: '',
+      },
+    ]
+  }
+
+  static initialRescuePasses(): PipelinePass[] {
+    return [
+      {
+        id: 'diagnose',
+        label: 'Diagnose',
+        description: 'Find slop and what is worth keeping',
+        status: 'pending',
+        output: '',
+      },
+      {
+        id: 'rewrite',
+        label: 'Rescue rewrite',
+        description: 'Keep soul + structure; apply Tagline craft',
+        status: 'pending',
+        output: '',
+      },
+      {
+        id: 'cliche',
+        label: 'Anti-slop pass',
+        description: 'Kill leftover pastiche; keep voice and rhyme',
+        status: 'pending',
+        output: '',
+      },
+      {
+        id: 'optimize',
+        label: 'Suno optimize',
+        description: 'Final meter, rhyme, and delivery polish',
+        status: 'pending',
+        output: '',
+      },
+      {
+        id: 'style',
+        label: 'Style remaster',
+        description: 'Polish Style/Exclude for remix or cover paste-back',
+        status: 'pending',
+        output: '',
+      },
+    ]
+  }
+
+  private async resolveModels(
+    primaryModel?: string,
+    fastModel?: string,
+  ): Promise<{ primary: string; fast: string }> {
+    const hasExplicitPrimary = Boolean(primaryModel && primaryModel.trim().length > 0)
+    const settings = await getSettings()
+    const primary = hasExplicitPrimary ? primaryModel!.trim() : settings.nanogpt_model
+    const fast =
+      fastModel && fastModel.trim().length > 0
+        ? fastModel.trim()
+        : hasExplicitPrimary
+          ? primary
+          : resolveFastModel(settings)
+    return { primary, fast }
+  }
+
+  async generate(options: GenerateOptions): Promise<GenerationResult> {
+    const {
+      idea,
+      onProgress,
+      onArtifacts,
+      resumeFromPassId,
+      existingArtifacts,
+      cancelToken,
+      lockedLines = [],
+    } = options
+
+    const { primary: resolvedPrimary, fast: resolvedFast } = await this.resolveModels(
+      options.primaryModel,
+      options.fastModel,
+    )
+
+    const withInspiration = hasInspirationSource(idea)
+    let passes = LyricPipeline.initialPasses(withInspiration)
+    const resumeIdx = resumeFromPassId
+      ? passes.findIndex((p) => p.id === resumeFromPassId)
+      : 0
+    const startIdx = resumeIdx < 0 ? 0 : resumeIdx
+
+    const emitProgress = (): void => {
+      onProgress?.([...passes])
+    }
+
+    const updatePass = (index: number, patch: Partial<PipelinePass>): void => {
+      passes = passes.map((p, i) => (i === index ? { ...p, ...patch } : p))
+      emitProgress()
+    }
+
+    const runPass = async (params: {
+      index: number
+      system: string
+      user: string
+      temperature: number
+      model: string
+      stripFences?: boolean
+    }): Promise<string> => {
+      cancelToken?.throwIfCancelled()
+      updatePass(params.index, {
+        status: 'running',
+        output: '',
+        error: undefined,
+        modelUsed: params.model,
+      })
+      const throttled = createThrottledTokenUpdater((accumulated) => {
+        if (passes[params.index].status === 'running') {
+          updatePass(params.index, {
+            status: 'running',
+            output: accumulated,
+            modelUsed: params.model,
+          })
+        }
+      })
+      try {
+        const raw = await this.client.chat({
+          system: params.system,
+          user: params.user,
+          temperature: params.temperature,
+          model: params.model,
+          cancelToken,
+          onToken: throttled,
+        })
+        const text = params.stripFences ? stripMarkdownFences(raw) : raw
+        updatePass(params.index, {
+          status: 'done',
+          output: text,
+          error: undefined,
+          modelUsed: params.model,
+        })
+        return text
+      } catch (err) {
+        if (err instanceof PipelineCancelledError) {
+          updatePass(params.index, {
+            status: 'cancelled',
+            error: 'Stopped',
+            modelUsed: params.model,
+          })
+          throw err
+        }
+        updatePass(params.index, {
+          status: 'failed',
+          error: err instanceof Error ? err.message : String(err),
+          modelUsed: params.model,
+        })
+        throw err
+      }
+    }
+
+    const artifacts: Record<string, string> = { ...(existingArtifacts ?? {}) }
+    const emitArtifacts = (): void => {
+      onArtifacts?.({ ...artifacts })
+    }
+
+    let workingIdea: SongIdea = idea
+    let index = 0
+
+    // Optional Pass 0: Inspiration DNA
+    if (withInspiration) {
+      if (index < startIdx) {
+        const inspRaw = artifacts.inspiration ?? ''
+        if (inspRaw.trim().length > 0) {
+          try {
+            const parsed = JSON.parse(inspRaw) as InspirationDna
+            workingIdea = { ...idea, inspiration: parsed }
+          } catch {
+            // keep original idea.inspiration
+          }
+        }
+        updatePass(index, {
+          status: 'done',
+          output: workingIdea.inspiration?.summary || inspRaw,
+          modelUsed: resolvedFast,
+        })
+      } else {
+        const existingDna = idea.inspiration
+        if (existingDna?.summary?.trim()) {
+          updatePass(index, {
+            status: 'done',
+            output: existingDna.summary.trim(),
+            modelUsed: resolvedFast,
+          })
+          artifacts.inspiration = JSON.stringify(existingDna, null, 2)
+          emitArtifacts()
+        } else {
+          const userLines = [
+            existingDna?.artist?.trim() ? `REFERENCE ARTIST: ${existingDna.artist.trim()}` : '',
+            existingDna?.songTitle?.trim() ? `REFERENCE SONG: ${existingDna.songTitle.trim()}` : '',
+            existingDna?.pastedExcerpt?.trim()
+              ? `USER-PASTED LYRIC EXCERPT:\n${existingDna.pastedExcerpt.trim()}`
+              : '',
+          ].filter(Boolean)
+          const rawDna = await runPass({
+            index,
+            system: SystemPrompts.inspirationDnaSystem(),
+            user: userLines.join('\n\n'),
+            temperature: 0.4,
+            model: resolvedFast,
+          })
+          let dna: InspirationDna = {
+            artist: existingDna?.artist ?? '',
+            songTitle: existingDna?.songTitle ?? '',
+            pastedExcerpt: existingDna?.pastedExcerpt,
+            summary: rawDna.trim(),
+          }
+          try {
+            const map = extractJsonObject(rawDna)
+            dna = {
+              ...dna,
+              summary: asString(map.summary) || dna.summary,
+              sonicPalette: asStringList(map.sonic_palette),
+              lyricCraft: asStringList(map.lyric_craft),
+              thematicTerritory: asStringList(map.thematic_territory),
+              vocalCharacter: asString(map.vocal_character),
+              productionHints: asString(map.production_hints),
+              styleSeedHints: asString(map.style_seed_hints),
+              avoidCopying: asStringList(map.avoid_copying),
+            }
+          } catch {
+            // keep summary fallback
+          }
+          workingIdea = { ...idea, inspiration: dna }
+          artifacts.inspiration = JSON.stringify(dna, null, 2)
+          emitArtifacts()
+        }
+      }
+      index++
+    }
+
+    const ideaBlock = formatIdeaPromptBlock(workingIdea)
+    let genreSeed = workingIdea.genre?.styleSeed ?? ''
+    const excludeSeed = workingIdea.genre?.excludeSeed ?? ''
+    const dna = workingIdea.inspiration
+    if (typeof dna?.audioProfile?.bpm === 'number' && Number.isFinite(dna.audioProfile.bpm)) {
+      const bpmBit = `${Math.round(dna.audioProfile.bpm)} BPM`
+      genreSeed = genreSeed.length === 0 ? bpmBit : `${bpmBit}, ${genreSeed}`
+    }
+    const dnaHints = dna?.styleSeedHints?.trim() ?? ''
+    if (dnaHints.length > 0) {
+      genreSeed = genreSeed.length === 0 ? dnaHints : `${genreSeed}, ${dnaHints}`
+    }
+
+    // Pass: scenes
+    let scenesJson = ''
+    if (index < startIdx) {
+      scenesJson = artifacts.scenes ?? ''
+      updatePass(index, { status: 'done', output: scenesJson, modelUsed: resolvedFast })
+    } else {
+      scenesJson = await runPass({
+        index,
+        system: SystemPrompts.sceneExtractionSystem(),
+        user: ideaBlock,
+        temperature: 0.8,
+        model: resolvedFast,
+      })
+      artifacts.scenes = scenesJson
+      emitArtifacts()
+    }
+    index++
+
+    // Pass: arc
+    let arcJson = ''
+    if (index < startIdx) {
+      arcJson = artifacts.arc ?? ''
+      updatePass(index, { status: 'done', output: arcJson, modelUsed: resolvedFast })
+    } else {
+      arcJson = await runPass({
+        index,
+        system: SystemPrompts.arcOutlineSystem(),
+        user: `${ideaBlock}\n\nSCENE BANK:\n${scenesJson}`,
+        temperature: 0.7,
+        model: resolvedFast,
+      })
+      artifacts.arc = arcJson
+      emitArtifacts()
+    }
+    index++
+
+    // Pass: draft
+    let lyrics = ''
+    if (index < startIdx) {
+      lyrics = artifacts.draft ?? ''
+      updatePass(index, { status: 'done', output: lyrics, modelUsed: resolvedPrimary })
+    } else {
+      lyrics = await runPass({
+        index,
+        system: SystemPrompts.draftLyricsSystem(),
+        user: `${ideaBlock}\n\nSCENE BANK:\n${scenesJson}\n\nARC:\n${arcJson}`,
+        temperature: 0.85,
+        model: resolvedPrimary,
+        stripFences: true,
+      })
+      artifacts.draft = lyrics
+      emitArtifacts()
+    }
+    index++
+
+    // Pass: cliche (anti-slop)
+    if (index < startIdx) {
+      lyrics = artifacts.cliche ?? lyrics
+      updatePass(index, { status: 'done', output: lyrics, modelUsed: resolvedPrimary })
+    } else {
+      const locksBlock = LineLockService.formatLocksPromptBlock(lockedLines)
+      const lockSuffix = locksBlock.length === 0 ? '' : `\n\n${locksBlock}`
+      lyrics = await runPass({
+        index,
+        system: SystemPrompts.clicheRewriteSystem(),
+        user: `Rewrite for voice, rhyme, and anti-slop:\n\n${lyrics}\n\nSCENE BANK:\n${scenesJson}${lockSuffix}`,
+        temperature: 0.75,
+        model: resolvedPrimary,
+        stripFences: true,
+      })
+      lyrics = LineLockService.restoreLockedLines(lyrics, lockedLines)
+      artifacts.cliche = lyrics
+      emitArtifacts()
+    }
+    index++
+
+    // Pass: optimize (JSON)
+    const optimizeIndex = index
+    let title = ''
+    let notes = ''
+    if (optimizeIndex < startIdx) {
+      const optimized = artifacts.optimize_raw ?? ''
+      try {
+        const map = extractJsonObject(optimized)
+        const nextLyrics = asString(map.lyrics)
+        if (nextLyrics.length > 0) lyrics = nextLyrics
+        title = asString(map.title)
+        notes = asString(map.notes)
+      } catch {
+        if (optimized.trim().length > 0) lyrics = stripMarkdownFences(optimized)
+      }
+      lyrics = LineLockService.restoreLockedLines(lyrics, lockedLines)
+      updatePass(optimizeIndex, { status: 'done', output: lyrics, modelUsed: resolvedPrimary })
+    } else {
+      const locksBlock = LineLockService.formatLocksPromptBlock(lockedLines)
+      const lockSuffix = locksBlock.length === 0 ? '' : `\n\n${locksBlock}`
+      const optimized = await runPass({
+        index: optimizeIndex,
+        system: SystemPrompts.sunoOptimizeSystem(),
+        user: `Optimize for Suno delivery:${lockSuffix}\n\n${lyrics}`,
+        temperature: 0.5,
+        model: resolvedPrimary,
+      })
+      artifacts.optimize_raw = optimized
+      emitArtifacts()
+      try {
+        const map = extractJsonObject(optimized)
+        const nextLyrics = asString(map.lyrics)
+        if (nextLyrics.length > 0) lyrics = nextLyrics
+        title = asString(map.title)
+        notes = asString(map.notes)
+      } catch {
+        lyrics = stripMarkdownFences(optimized)
+      }
+      lyrics = LineLockService.restoreLockedLines(lyrics, lockedLines)
+      updatePass(optimizeIndex, {
+        status: 'done',
+        output: lyrics,
+        modelUsed: resolvedPrimary,
+      })
+    }
+    index++
+
+    // Pass: style (non-fatal if genreSeed exists)
+    const styleIndex = index
+    let style = genreSeed
+    let exclude = excludeSeed
+    try {
+      const styleRaw = await runPass({
+        index: styleIndex,
+        system: SystemPrompts.stylePromptSystem(),
+        user: `Build Style + Exclude Styles for this song.
+
+${ideaBlock}
+${typeof idea.targetBpm === 'number' && Number.isFinite(idea.targetBpm) ? `\nTARGET TEMPO CONSTRAINT: ${Math.round(idea.targetBpm)} BPM — include ${Math.round(idea.targetBpm)} BPM in the Style prompt.\n` : ''}
+GENRE STYLE SEED (refine, do not ignore genre-first ordering):
+${genreSeed}
+
+EXCLUDE SEED:
+${excludeSeed}
+
+FINAL LYRICS (for mood/energy cues only — do NOT put story or section tags in style):
+${lyrics}`,
+        temperature: 0.6,
+        model: resolvedFast,
+      })
+      artifacts.style_raw = styleRaw
+      emitArtifacts()
+      try {
+        const map = extractJsonObject(styleRaw)
+        const nextStyle = asString(map.style)
+        const nextExclude = asString(map.exclude_styles)
+        if (nextStyle.length > 0) style = nextStyle
+        if (nextExclude.length > 0) exclude = nextExclude
+      } catch {
+        if (styleRaw.trim().length > 0) style = styleRaw.trim()
+      }
+      style = truncateText(style, 900)
+      exclude = truncateText(exclude, 900)
+      updatePass(styleIndex, {
+        status: 'done',
+        output: `Style:\n${style}\n\nExclude:\n${exclude}`,
+        modelUsed: resolvedFast,
+      })
+    } catch (err) {
+      if (err instanceof PipelineCancelledError) throw err
+      if (style.trim().length === 0) throw err
+      // Non-fatal fallback: keep genreSeed & excludeSeed.
+    }
+
+    return {
+      title: title || idea.titleHint?.trim() || '',
+      lyrics: lyrics.trim(),
+      stylePrompt: style.trim(),
+      excludeStyles: exclude.trim(),
+      notes,
+      passArtifacts: artifacts,
+      lockedLines: [...lockedLines],
+    }
+  }
+
+  /**
+   * Remaster existing Suno (or other) lyrics with Tagline craft rules.
+   */
+  async rescue(options: RescueOptions): Promise<GenerationResult> {
+    const {
+      input,
+      onProgress,
+      onArtifacts,
+      resumeFromPassId,
+      existingArtifacts,
+      cancelToken,
+      lockedLines = [],
+    } = options
+
+    if (!isRescueInputValid(input)) {
+      throw new Error('Paste at least a short block of lyrics to rescue (40+ chars).')
+    }
+
+    const { primary: resolvedPrimary, fast: resolvedFast } = await this.resolveModels(
+      options.primaryModel,
+      options.fastModel,
+    )
+
+    let passes = LyricPipeline.initialRescuePasses()
+    const resumeIdx = resumeFromPassId
+      ? passes.findIndex((p) => p.id === resumeFromPassId)
+      : 0
+    const startIdx = resumeIdx < 0 ? 0 : resumeIdx
+
+    const emitProgress = (): void => {
+      onProgress?.([...passes])
+    }
+
+    const updatePass = (index: number, patch: Partial<PipelinePass>): void => {
+      passes = passes.map((p, i) => (i === index ? { ...p, ...patch } : p))
+      emitProgress()
+    }
+
+    const runPass = async (params: {
+      index: number
+      system: string
+      user: string
+      temperature: number
+      model: string
+      stripFences?: boolean
+    }): Promise<string> => {
+      cancelToken?.throwIfCancelled()
+      updatePass(params.index, {
+        status: 'running',
+        output: '',
+        error: undefined,
+        modelUsed: params.model,
+      })
+      const throttled = createThrottledTokenUpdater((accumulated) => {
+        if (passes[params.index].status === 'running') {
+          updatePass(params.index, {
+            status: 'running',
+            output: accumulated,
+            modelUsed: params.model,
+          })
+        }
+      })
+      try {
+        const raw = await this.client.chat({
+          system: params.system,
+          user: params.user,
+          temperature: params.temperature,
+          model: params.model,
+          cancelToken,
+          onToken: throttled,
+        })
+        const text = params.stripFences ? stripMarkdownFences(raw) : raw
+        updatePass(params.index, {
+          status: 'done',
+          output: text,
+          error: undefined,
+          modelUsed: params.model,
+        })
+        return text
+      } catch (err) {
+        if (err instanceof PipelineCancelledError) {
+          updatePass(params.index, {
+            status: 'cancelled',
+            error: 'Stopped',
+            modelUsed: params.model,
+          })
+          throw err
+        }
+        updatePass(params.index, {
+          status: 'failed',
+          error: err instanceof Error ? err.message : String(err),
+          modelUsed: params.model,
+        })
+        throw err
+      }
+    }
+
+    const artifacts: Record<string, string> = { ...(existingArtifacts ?? {}) }
+    const emitArtifacts = (): void => {
+      onArtifacts?.({ ...artifacts })
+    }
+
+    const block = formatRescuePromptBlock(input)
+    const constraints = constraintsPromptBlock(input)
+    const constraintLabels = activeRescueConstraintLabels(input)
+    artifacts.rescue_constraints = constraints
+    artifacts.rescue_constraint_labels = constraintLabels.join(' · ')
+    let index = 0
+
+    // Pass 0: diagnose
+    let diagnoseRaw = ''
+    if (index < startIdx) {
+      diagnoseRaw = artifacts.diagnose ?? ''
+      updatePass(index, { status: 'done', output: diagnoseRaw, modelUsed: resolvedFast })
+    } else {
+      diagnoseRaw = await runPass({
+        index,
+        system: SystemPrompts.rescueDiagnoseSystem(),
+        user: block,
+        temperature: 0.4,
+        model: resolvedFast,
+      })
+      artifacts.diagnose = diagnoseRaw
+      emitArtifacts()
+    }
+    let keepHints = ''
+    let fixHints = ''
+    try {
+      const map = extractJsonObject(diagnoseRaw)
+      keepHints = asStringList(map.keep).join('; ')
+      fixHints = asStringList(map.fix).join('; ')
+      const summary = asString(map.summary)
+      if (summary.length > 0) artifacts.diagnose_summary = summary
+    } catch {
+      // keep raw diagnose output
+    }
+    index++
+
+    // Pass 1: rewrite
+    let lyrics = ''
+    if (index < startIdx) {
+      lyrics = artifacts.rewrite ?? ''
+      updatePass(index, { status: 'done', output: lyrics, modelUsed: resolvedPrimary })
+    } else {
+      const locksBlock = LineLockService.formatLocksPromptBlock(lockedLines)
+      const lockSection = locksBlock.length === 0 ? '' : `\n${locksBlock}\n`
+      lyrics = await runPass({
+        index,
+        system: SystemPrompts.rescueRewriteSystem(),
+        user: `${block}
+
+DIAGNOSIS (honor KEEP; fix FIX):
+${diagnoseRaw}
+
+KEEP HINTS: ${keepHints || '(none parsed)'}
+FIX HINTS: ${fixHints || '(none parsed)'}
+${lockSection}
+Rewrite the full lyrics now.`,
+        temperature: 0.75,
+        model: resolvedPrimary,
+        stripFences: true,
+      })
+      lyrics = LineLockService.restoreLockedLines(lyrics, lockedLines)
+      artifacts.rewrite = lyrics
+      emitArtifacts()
+    }
+    index++
+
+    // Pass 2: cliche
+    if (index < startIdx) {
+      lyrics = artifacts.cliche ?? lyrics
+      updatePass(index, { status: 'done', output: lyrics, modelUsed: resolvedPrimary })
+    } else {
+      const locksBlock = LineLockService.formatLocksPromptBlock(lockedLines)
+      const lockSection = locksBlock.length === 0 ? '' : `\n${locksBlock}\n`
+      lyrics = await runPass({
+        index,
+        system: SystemPrompts.clicheRewriteSystem(),
+        user: `Anti-slop polish for a RESCUED song (keep identity + creator intent):
+
+${constraints}
+${lockSection}
+CREATOR NOTES: ${input.creatorNotes?.trim() || '(none)'}
+
+CURRENT LYRICS:
+${lyrics}`,
+        temperature: 0.7,
+        model: resolvedPrimary,
+        stripFences: true,
+      })
+      lyrics = LineLockService.restoreLockedLines(lyrics, lockedLines)
+      artifacts.cliche = lyrics
+      emitArtifacts()
+    }
+    index++
+
+    // Pass 3: optimize
+    const optimizeIndex = index
+    let title = input.title?.trim() ?? ''
+    let notes = ''
+    if (optimizeIndex < startIdx) {
+      const optimized = artifacts.optimize_raw ?? ''
+      try {
+        const map = extractJsonObject(optimized)
+        const nextLyrics = asString(map.lyrics)
+        if (nextLyrics.length > 0) lyrics = nextLyrics
+        const t = asString(map.title)
+        if (t.length > 0) title = t
+        notes = asString(map.notes)
+      } catch {
+        if (optimized.trim().length > 0) lyrics = stripMarkdownFences(optimized)
+      }
+      lyrics = LineLockService.restoreLockedLines(lyrics, lockedLines)
+      updatePass(optimizeIndex, { status: 'done', output: lyrics, modelUsed: resolvedPrimary })
+    } else {
+      const locksBlock = LineLockService.formatLocksPromptBlock(lockedLines)
+      const lockSection = locksBlock.length === 0 ? '' : `\n${locksBlock}\n`
+      const optimized = await runPass({
+        index: optimizeIndex,
+        system: SystemPrompts.sunoOptimizeSystem(),
+        user: `Optimize rescued lyrics for Suno delivery.
+
+${constraints}
+${lockSection}
+LYRICS:
+${lyrics}`,
+        temperature: 0.5,
+        model: resolvedPrimary,
+      })
+      artifacts.optimize_raw = optimized
+      emitArtifacts()
+      try {
+        const map = extractJsonObject(optimized)
+        const nextLyrics = asString(map.lyrics)
+        if (nextLyrics.length > 0) lyrics = nextLyrics
+        const t = asString(map.title)
+        if (t.length > 0) title = t
+        notes = asString(map.notes)
+      } catch {
+        lyrics = stripMarkdownFences(optimized)
+      }
+      lyrics = LineLockService.restoreLockedLines(lyrics, lockedLines)
+      updatePass(optimizeIndex, { status: 'done', output: lyrics, modelUsed: resolvedPrimary })
+    }
+    index++
+
+    // Pass 4: style remaster (non-fatal if input.stylePrompt exists)
+    const styleIndex = index
+    let style = input.stylePrompt?.trim() ?? ''
+    let exclude = input.excludeStyles?.trim() ?? ''
+    try {
+      const styleRaw = await runPass({
+        index: styleIndex,
+        system: SystemPrompts.rescueStyleSystem(),
+        user: `Remaster Style + Exclude for paste-back into Suno (remix / cover / reuse).
+
+${block}
+${typeof input.targetBpm === 'number' && Number.isFinite(input.targetBpm) ? `\nTARGET TEMPO CONSTRAINT: ${Math.round(input.targetBpm)} BPM — include ${Math.round(input.targetBpm)} BPM in the Style prompt.\n` : ''}
+RESCUED LYRICS (energy cues only — do not put story in Style):
+${lyrics}`,
+        temperature: 0.55,
+        model: resolvedFast,
+      })
+      artifacts.style_raw = styleRaw
+      emitArtifacts()
+      try {
+        const map = extractJsonObject(styleRaw)
+        const nextStyle = asString(map.style)
+        const nextExclude = asString(map.exclude_styles)
+        if (nextStyle.length > 0) style = nextStyle
+        if (nextExclude.length > 0) exclude = nextExclude
+      } catch {
+        if (styleRaw.trim().length > 0 && style.length === 0) {
+          style = styleRaw.trim()
+        }
+      }
+      style = truncateText(style, 900)
+      exclude = truncateText(exclude, 900)
+      updatePass(styleIndex, {
+        status: 'done',
+        output: `Style:\n${style}\n\nExclude:\n${exclude}`,
+        modelUsed: resolvedFast,
+      })
+    } catch (err) {
+      if (err instanceof PipelineCancelledError) throw err
+      if (style.trim().length === 0) throw err
+    }
+
+    if (notes.length === 0) {
+      notes = 'Rescued lyrics — paste into Suno as a remix/cover/reuse with the remastered Style.'
+    }
+    const labels = constraintLabels.join(' · ')
+    if (labels.length > 0 && !notes.toLowerCase().includes('constraint')) {
+      notes = `${notes} Constraints: ${labels}.`
+    }
+
+    return {
+      title,
+      lyrics: lyrics.trim(),
+      stylePrompt: style.trim(),
+      excludeStyles: exclude.trim(),
+      notes,
+      passArtifacts: artifacts,
+      lockedLines: [...lockedLines],
+    }
+  }
+
+  /**
+   * Convenience helper to resume a failed or cancelled Generate/Rescue run
+   * skipping already completed passes.
+   */
+  async retryFromFailedPass(params: {
+    mode: 'generate' | 'rescue'
+    passes: readonly PipelinePass[]
+    existingArtifacts: Record<string, string>
+    idea?: SongIdea
+    rescueInput?: LyricRescueInput
+    onProgress?: PassProgressCallback
+    onArtifacts?: ArtifactsCallback
+    primaryModel?: string
+    fastModel?: string
+    cancelToken?: PipelineCancellationToken
+    lockedLines?: readonly LockedLine[]
+  }): Promise<GenerationResult> {
+    const resumeFromPassId = findRetryPassId(params.passes)
+    if (params.mode === 'rescue') {
+      if (!params.rescueInput) throw new Error('Missing rescue input for retry.')
+      return this.rescue({
+        input: params.rescueInput,
+        resumeFromPassId,
+        existingArtifacts: params.existingArtifacts,
+        onProgress: params.onProgress,
+        onArtifacts: params.onArtifacts,
+        primaryModel: params.primaryModel,
+        fastModel: params.fastModel,
+        cancelToken: params.cancelToken,
+        lockedLines: params.lockedLines,
+      })
+    }
+    if (!params.idea) throw new Error('Missing song idea for retry.')
+    return this.generate({
+      idea: params.idea,
+      resumeFromPassId,
+      existingArtifacts: params.existingArtifacts,
+      onProgress: params.onProgress,
+      onArtifacts: params.onArtifacts,
+      primaryModel: params.primaryModel,
+      fastModel: params.fastModel,
+      cancelToken: params.cancelToken,
+      lockedLines: params.lockedLines,
+    })
+  }
+
+  /**
+   * Continue from existing scene/arc artifacts with a draft-system variant.
+   * Used for A/B experiments without re-paying for scene extraction.
+   */
+  async generateLyricBranch(params: {
+    idea: SongIdea
+    scenesJson: string
+    arcJson: string
+    draftSystem: string
+    branchLabel?: string
+    lockedLines?: readonly LockedLine[]
+    onProgress?: PassProgressCallback
+    cancelToken?: PipelineCancellationToken
+  }): Promise<GenerationResult> {
+    const {
+      idea,
+      scenesJson,
+      arcJson,
+      draftSystem,
+      branchLabel = 'B',
+      lockedLines = [],
+      onProgress,
+      cancelToken,
+    } = params
+
+    const { primary } = await this.resolveModels()
+    let passes: PipelinePass[] = [
+      {
+        id: `draft_${branchLabel}`,
+        label: `Draft ${branchLabel}`,
+        description: `Variant ${branchLabel} lyrics draft`,
+        status: 'pending',
+        output: '',
+      },
+      {
+        id: `cliche_${branchLabel}`,
+        label: `Anti-slop ${branchLabel}`,
+        description: `Voice/rhyme rewrite for variant ${branchLabel}`,
+        status: 'pending',
+        output: '',
+      },
+      {
+        id: `optimize_${branchLabel}`,
+        label: `Optimize ${branchLabel}`,
+        description: `Suno polish for variant ${branchLabel}`,
+        status: 'pending',
+        output: '',
+      },
+    ]
+
+    const updatePass = (index: number, patch: Partial<PipelinePass>): void => {
+      passes = passes.map((p, i) => (i === index ? { ...p, ...patch } : p))
+      onProgress?.([...passes])
+    }
+
+    const run = async (
+      index: number,
+      system: string,
+      user: string,
+      temperature: number,
+      stripFences = false,
+    ): Promise<string> => {
+      cancelToken?.throwIfCancelled()
+      updatePass(index, { status: 'running', output: '', modelUsed: primary })
+      try {
+        const raw = await this.client.chat({
+          system,
+          user,
+          temperature,
+          model: primary,
+          cancelToken,
+          onToken: createThrottledTokenUpdater((acc) => {
+            if (passes[index].status === 'running') {
+              updatePass(index, { status: 'running', output: acc, modelUsed: primary })
+            }
+          }),
+        })
+        const out = stripFences ? stripMarkdownFences(raw) : raw
+        updatePass(index, { status: 'done', output: out, modelUsed: primary })
+        return out
+      } catch (err) {
+        updatePass(index, {
+          status: err instanceof PipelineCancelledError ? 'cancelled' : 'failed',
+          error: err instanceof Error ? err.message : String(err),
+          modelUsed: primary,
+        })
+        throw err
+      }
+    }
+
+    const ideaBlock = formatIdeaPromptBlock(idea)
+    const locksBlock = LineLockService.formatLocksPromptBlock(lockedLines)
+    const lockSuffix = locksBlock.length === 0 ? '' : `\n\n${locksBlock}`
+
+    let lyrics = await run(
+      0,
+      draftSystem,
+      `${ideaBlock}\n\nSCENE BANK:\n${scenesJson}\n\nARC:\n${arcJson}`,
+      0.85,
+      true,
+    )
+    lyrics = await run(
+      1,
+      SystemPrompts.clicheRewriteSystem(),
+      `Rewrite for voice, rhyme, and anti-slop:\n\n${lyrics}\n\nSCENE BANK:\n${scenesJson}${lockSuffix}`,
+      0.75,
+      true,
+    )
+    lyrics = LineLockService.restoreLockedLines(lyrics, lockedLines)
+
+    let title = ''
+    let notes = ''
+    const optimized = await run(
+      2,
+      SystemPrompts.sunoOptimizeSystem(),
+      `Optimize for Suno delivery:${lockSuffix}\n\n${lyrics}`,
+      0.5,
+      false,
+    )
+    try {
+      const map = extractJsonObject(optimized)
+      const nextLyrics = asString(map.lyrics)
+      if (nextLyrics.length > 0) lyrics = nextLyrics
+      title = asString(map.title)
+      notes = asString(map.notes)
+    } catch {
+      lyrics = stripMarkdownFences(optimized)
+    }
+    lyrics = LineLockService.restoreLockedLines(lyrics, lockedLines)
+
+    return {
+      title,
+      lyrics: lyrics.trim(),
+      stylePrompt: '',
+      excludeStyles: '',
+      notes,
+      passArtifacts: {
+        scenes: scenesJson,
+        arc: arcJson,
+        branch: branchLabel,
+      },
+      lockedLines: [...lockedLines],
+    }
+  }
+
+  /**
+   * Runs Variant B reusing Variant A's `scenes`/`arc` artifacts, compares both
+   * with PromptEval, keeps the higher-scoring branch, and saves both variants.
+   */
+  async runAbExperiment(params: {
+    idea: SongIdea
+    currentResult: GenerationResult
+    onProgress?: PassProgressCallback
+    cancelToken?: PipelineCancellationToken
+  }): Promise<AbExperimentResult> {
+    const { idea, currentResult, onProgress, cancelToken } = params
+    const artifacts = currentResult.passArtifacts ?? {}
+    const scenesJson = artifacts.scenes ?? ''
+    const arcJson = artifacts.arc ?? ''
+
+    if (!scenesJson.trim() || !arcJson.trim()) {
+      throw new Error('A/B test requires scenes and arc artifacts from a generated song.')
+    }
+
+    const branchB = await this.generateLyricBranch({
+      idea,
+      scenesJson,
+      arcJson,
+      draftSystem: SystemPrompts.draftLyricsSystemVariantB(),
+      branchLabel: 'B',
+      lockedLines: currentResult.lockedLines ?? [],
+      onProgress,
+      cancelToken,
+    })
+
+    const evalA = promptEval.evaluateResult(currentResult)
+    const evalB = promptEval.evaluate({
+      lyrics: branchB.lyrics,
+      style: currentResult.stylePrompt,
+      exclude: currentResult.excludeStyles,
+    })
+
+    const pctA = evalA.maxScore === 0 ? 0 : Math.round((evalA.score / evalA.maxScore) * 100)
+    const pctB = evalB.maxScore === 0 ? 0 : Math.round((evalB.score / evalB.maxScore) * 100)
+    const now = new Date().toISOString()
+
+    const variantA: AbVariant = {
+      label: 'Variant A',
+      title: currentResult.title,
+      lyrics: currentResult.lyrics,
+      stylePrompt: currentResult.stylePrompt,
+      excludeStyles: currentResult.excludeStyles,
+      notes: currentResult.notes,
+      evalScore: evalA.score,
+      evalMaxScore: evalA.maxScore,
+      evalPct: pctA,
+      createdAt: now,
+    }
+    const variantB: AbVariant = {
+      label: 'Variant B',
+      title: branchB.title || currentResult.title,
+      lyrics: branchB.lyrics,
+      stylePrompt: currentResult.stylePrompt,
+      excludeStyles: currentResult.excludeStyles,
+      notes: branchB.notes,
+      evalScore: evalB.score,
+      evalMaxScore: evalB.maxScore,
+      evalPct: pctB,
+      createdAt: now,
+    }
+
+    const winner: 'A' | 'B' = evalB.score > evalA.score ? 'B' : 'A'
+    const winnerVariant = winner === 'B' ? variantB : variantA
+    const variants: AbVariant[] = [variantA, variantB]
+
+    return {
+      winner,
+      variants,
+      result: {
+        ...currentResult,
+        title: winnerVariant.title,
+        lyrics: winnerVariant.lyrics,
+        notes: `A/B winner: ${winnerVariant.label} (${winnerVariant.evalPct}% vs ${winner === 'B' ? variantA.evalPct : variantB.evalPct}%). ${winnerVariant.notes ?? ''}`.trim(),
+        abVariants: variants,
+      },
+    }
+  }
+
+  async makeMoreSpecific(
+    lyrics: string,
+    options: {
+      lockedLines?: readonly LockedLine[]
+      feedbackContext?: string
+      onToken?: TokenCallback
+      cancelToken?: PipelineCancellationToken
+      model?: string
+    } = {},
+  ): Promise<string> {
+    const lockedLines = options.lockedLines ?? []
+    const locksBlock = LineLockService.formatLocksPromptBlock(lockedLines)
+    const fb = options.feedbackContext?.trim() ?? ''
+    const parts: string[] = []
+    if (locksBlock) parts.push(locksBlock)
+    if (fb) parts.push(fb)
+    parts.push(locksBlock || fb ? `LYRICS:\n${lyrics}` : lyrics)
+
+    const out = await this.client.chat({
+      system: SystemPrompts.makeMoreSpecificSystem(),
+      user: parts.join('\n\n'),
+      temperature: 0.75,
+      model: options.model,
+      cancelToken: options.cancelToken,
+      onToken: options.onToken,
+    })
+    return LineLockService.restoreLockedLines(stripMarkdownFences(out), lockedLines)
+  }
+
+  async regenerateSection(params: {
+    lyrics: string
+    sectionTag: string
+    lockedLines?: readonly LockedLine[]
+    onToken?: TokenCallback
+    cancelToken?: PipelineCancellationToken
+    model?: string
+  }): Promise<string> {
+    const lockedLines = params.lockedLines ?? []
+    const locksBlock = LineLockService.formatLocksPromptBlock(lockedLines)
+    const user = locksBlock ? `${locksBlock}\n\nLYRICS:\n${params.lyrics}` : params.lyrics
+
+    const out = await this.client.chat({
+      system: SystemPrompts.regenerateSectionSystem(params.sectionTag),
+      user,
+      temperature: 0.8,
+      model: params.model,
+      cancelToken: params.cancelToken,
+      onToken: params.onToken,
+    })
+    return LineLockService.restoreLockedLines(stripMarkdownFences(out), lockedLines)
+  }
+
+  async sendChat(params: {
+    result: GenerationResult
+    message: string
+    onToken?: TokenCallback
+    cancelToken?: PipelineCancellationToken
+    model?: string
+  }): Promise<string> {
+    const lockedLines = params.result.lockedLines ?? []
+    const locksBlock = LineLockService.formatLocksPromptBlock(lockedLines)
+    const contextParts = [
+      params.result.title.trim() ? `TITLE: ${params.result.title.trim()}` : '',
+      `STYLE:\n${params.result.stylePrompt}`,
+      params.result.excludeStyles.trim() ? `EXCLUDE:\n${params.result.excludeStyles}` : '',
+      `CURRENT LYRICS:\n${params.result.lyrics}`,
+      params.result.sunoFeedback?.trim()
+        ? `SUNO FEEDBACK:\n${params.result.sunoFeedback.trim()}`
+        : '',
+      locksBlock,
+    ].filter(Boolean)
+
+    const out = await this.client.chat({
+      system: SystemPrompts.refinementChatSystem(),
+      user: `${contextParts.join('\n\n')}\n\nUSER: ${params.message.trim()}`,
+      temperature: 0.7,
+      model: params.model,
+      cancelToken: params.cancelToken,
+      onToken: params.onToken,
+    })
+    return LineLockService.restoreLockedLines(out, lockedLines)
+  }
+
+  feedbackFor(lyrics: string): LyricFeedback {
+    const syllables = SyllableAnalyzer.analyze(lyrics)
+    return ClicheDetector.combineWithSyllables(lyrics, syllables)
+  }
+}

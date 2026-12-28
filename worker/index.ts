@@ -64,12 +64,18 @@ export default {
       return proxyNanoGpt(request, 'https://nano-gpt.com/api/subscription/v1/usage', 'GET')
     }
 
-    const providersMatch = /^\/api\/nanogpt\/models\/([^/]+)\/providers$/.exec(url.pathname)
+    const providersMatch = /^\/api\/nanogpt\/models\/(.+)\/providers$/.exec(url.pathname)
     if (providersMatch) {
-      const modelId = providersMatch[1]
+      let decodedId = providersMatch[1]
+      try {
+        decodedId = decodeURIComponent(providersMatch[1])
+      } catch {
+        // leave raw if malformed percent-encoding
+      }
+      const encodedId = encodeURIComponent(decodedId)
       return proxyNanoGpt(
         request,
-        `https://nano-gpt.com/api/models/${modelId}/providers`,
+        `https://nano-gpt.com/api/models/${encodedId}/providers`,
         'GET',
       )
     }

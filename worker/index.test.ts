@@ -105,20 +105,33 @@ describe('Tagline Worker', () => {
     }
   })
 
-  it('proxies GET /api/nanogpt/models/:id/providers with no-store', async () => {
+  it('proxies GET /api/nanogpt/models/:id/providers for encoded and unencoded slashed IDs', async () => {
     const { env } = createMockEnv()
     const upstreamSpy = vi
       .spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(Response.json({ providers: [] }))
+      .mockImplementation(async () => Response.json({ providers: [] }))
 
     try {
-      const res = await worker.fetch(
+      const encodedRes = await worker.fetch(
         new Request('https://tagline.example/api/nanogpt/models/openai%2Fgpt-4o/providers'),
         env,
       )
-      expect(res.status).toBe(200)
-      expect(res.headers.get('Cache-Control')).toBe('no-store')
-      expect(upstreamSpy).toHaveBeenCalledWith(
+      expect(encodedRes.status).toBe(200)
+      expect(encodedRes.headers.get('Cache-Control')).toBe('no-store')
+      expect(upstreamSpy).toHaveBeenNthCalledWith(
+        1,
+        'https://nano-gpt.com/api/models/openai%2Fgpt-4o/providers',
+        expect.objectContaining({ method: 'GET' }),
+      )
+
+      const slashedRes = await worker.fetch(
+        new Request('https://tagline.example/api/nanogpt/models/openai/gpt-4o/providers'),
+        env,
+      )
+      expect(slashedRes.status).toBe(200)
+      expect(slashedRes.headers.get('Cache-Control')).toBe('no-store')
+      expect(upstreamSpy).toHaveBeenNthCalledWith(
+        2,
         'https://nano-gpt.com/api/models/openai%2Fgpt-4o/providers',
         expect.objectContaining({ method: 'GET' }),
       )
