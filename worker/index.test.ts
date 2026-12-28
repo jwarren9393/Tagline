@@ -46,4 +46,84 @@ describe('Tagline Worker', () => {
     expect(res.status).toBe(200)
     expect(fetchSpy).toHaveBeenCalledWith(req)
   })
+
+  it('proxies POST /api/nanogpt/check-balance with Authorization and no-store', async () => {
+    const { env } = createMockEnv()
+    const upstreamSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ usd_balance: 5.25 }))
+
+    try {
+      const res = await worker.fetch(
+        new Request('https://tagline.example/api/nanogpt/check-balance', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer sk-abc' },
+        }),
+        env,
+      )
+      expect(res.status).toBe(200)
+      expect(res.headers.get('Cache-Control')).toBe('no-store')
+      await expect(res.json()).resolves.toEqual({ usd_balance: 5.25 })
+      expect(upstreamSpy).toHaveBeenCalledWith(
+        'https://nano-gpt.com/api/check-balance',
+        expect.objectContaining({ method: 'POST' }),
+      )
+      const calledInit = upstreamSpy.mock.calls[0]?.[1]
+      const calledHeaders = new Headers(calledInit?.headers)
+      expect(calledHeaders.get('Authorization')).toBe('Bearer sk-abc')
+    } finally {
+      upstreamSpy.mockRestore()
+    }
+  })
+
+  it('proxies GET /api/nanogpt/subscription/usage and rejects wrong methods', async () => {
+    const { env } = createMockEnv()
+    const wrongMethod = await worker.fetch(
+      new Request('https://tagline.example/api/nanogpt/subscription/usage', { method: 'POST' }),
+      env,
+    )
+    expect(wrongMethod.status).toBe(405)
+    expect(wrongMethod.headers.get('Cache-Control')).toBe('no-store')
+
+    const upstreamSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ active: true }))
+
+    try {
+      const res = await worker.fetch(
+        new Request('https://tagline.example/api/nanogpt/subscription/usage', {
+          method: 'GET',
+          headers: { Authorization: 'Bearer sk-abc' },
+        }),
+        env,
+      )
+      expect(res.status).toBe(200)
+      expect(res.headers.get('Cache-Control')).toBe('no-store')
+      await expect(res.json()).resolves.toEqual({ active: true })
+    } finally {
+      upstreamSpy.mockRestore()
+    }
+  })
+
+  it('proxies GET /api/nanogpt/models/:id/providers with no-store', async () => {
+    const { env } = createMockEnv()
+    const upstreamSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ providers: [] }))
+
+    try {
+      const res = await worker.fetch(
+        new Request('https://tagline.example/api/nanogpt/models/openai%2Fgpt-4o/providers'),
+        env,
+      )
+      expect(res.status).toBe(200)
+      expect(res.headers.get('Cache-Control')).toBe('no-store')
+      expect(upstreamSpy).toHaveBeenCalledWith(
+        'https://nano-gpt.com/api/models/openai%2Fgpt-4o/providers',
+        expect.objectContaining({ method: 'GET' }),
+      )
+    } finally {
+      upstreamSpy.mockRestore()
+    }
+  })
 })

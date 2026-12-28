@@ -1,0 +1,212 @@
+export type SongMode = 'generate' | 'rescue'
+
+export interface GenreTemplate {
+  readonly id: string
+  readonly label: string
+  /** Front-loaded style fragment (genre first). */
+  readonly styleSeed: string
+  /** Suggested exclude styles. */
+  readonly excludeSeed: string
+  /** Suggested section order for this genre. */
+  readonly structureHint: string
+  readonly verseSyllables: string
+  readonly chorusSyllables: string
+  readonly notes: string
+}
+
+export interface AudioProfile {
+  bpm?: number | null
+  durationSeconds?: number | null
+  gain?: number | null
+  source?: string
+}
+
+export interface InspirationDna {
+  artist: string
+  songTitle: string
+  pastedExcerpt?: string
+  summary?: string
+  sonicPalette?: string[]
+  lyricCraft?: string[]
+  thematicTerritory?: string[]
+  vocalCharacter?: string
+  productionHints?: string
+  styleSeedHints?: string
+  avoidCopying?: string[]
+  audioProfile?: AudioProfile | null
+  [key: string]: unknown
+}
+
+export interface LyricRescueInput {
+  title?: string
+  lyrics: string
+  stylePrompt?: string
+  excludeStyles?: string
+  creatorNotes?: string
+  targetBpm?: number | null
+  preserveStructureStrictly?: boolean
+  tightenVerseLength?: boolean
+  rewriteChorus?: boolean
+  [key: string]: unknown
+}
+
+export interface SongIdea {
+  rawIdea: string
+  mode?: SongMode
+  titleHint?: string
+  referenceVibes?: string
+  constraints?: string
+  genre?: GenreTemplate | null
+  genreId?: string | null
+  moods?: string[]
+  targetBpm?: number | null
+  inspiration?: InspirationDna | null
+  rescue?: LyricRescueInput | null
+  [key: string]: unknown
+}
+
+export interface ClicheHit {
+  readonly term: string
+  readonly familyLabel: string
+  readonly line: string
+  readonly lineIndex: number
+}
+
+export interface SectionSyllableSummary {
+  readonly tag: string
+  readonly lineCounts: readonly number[]
+  readonly min: number
+  readonly max: number
+  readonly avg: number
+  readonly isInconsistent: boolean
+}
+
+export interface LyricFeedback {
+  readonly clicheHits: readonly ClicheHit[]
+  readonly syllableNotes: readonly string[]
+  readonly sectionSummaries: readonly SectionSyllableSummary[]
+}
+
+export interface LockedLine {
+  readonly lineIndex: number
+  readonly sectionTag: string
+  readonly sectionLineIndex: number
+  readonly text: string
+}
+
+export interface GenerationResult {
+  title: string
+  lyrics: string
+  stylePrompt: string
+  excludeStyles: string
+  notes?: string
+  passArtifacts?: Record<string, unknown>
+  lockedLines?: LockedLine[]
+  [key: string]: unknown
+}
+
+export interface EvalCheck {
+  readonly id: string
+  readonly label: string
+  readonly passed: boolean
+  readonly weight: number
+  readonly detail: string
+}
+
+export interface EvalSummary {
+  readonly score: number
+  readonly maxScore: number
+  readonly checks: readonly EvalCheck[]
+  readonly ranAt: string
+}
+
+export interface GenerationSession {
+  id: string
+  createdAt: string
+  updatedAt: string
+  idea: SongIdea
+  result: GenerationResult
+  evalSummary?: EvalSummary | null
+  pinned?: boolean
+  tags?: string[]
+  [key: string]: unknown
+}
+
+export interface VibeProfile {
+  id: string
+  name: string
+  description?: string
+  styleSeed?: string
+  excludeSeed?: string
+  genreId?: string | null
+  moods?: string[]
+  createdAt?: string
+  updatedAt?: string
+  [key: string]: unknown
+}
+
+export interface SongwritingDraft {
+  id: string
+  title: string
+  lyrics: string
+  boneyard?: string
+  notes?: string
+  bpm?: number | null
+  createdAt: string
+  updatedAt: string
+  [key: string]: unknown
+}
+
+export interface VoiceMemoRecord {
+  id: string
+  draftId?: string | null
+  title: string
+  mimeType: string
+  durationMs?: number
+  blob: Blob
+  createdAt: string
+}
+
+export interface AppSettings {
+  nanogpt_model: string
+  nanogpt_use_subscription: boolean
+  nanogpt_split_model_enabled: boolean
+  nanogpt_fast_model: string
+  favorite_models: string[]
+  favorite_genres: string[]
+  favorite_moods: string[]
+  [key: string]: unknown
+}
+
+export const DEFAULT_APP_SETTINGS: AppSettings = {
+  nanogpt_model: 'openai/gpt-4o',
+  nanogpt_use_subscription: true,
+  nanogpt_split_model_enabled: false,
+  nanogpt_fast_model: '',
+  favorite_models: [],
+  favorite_genres: [],
+  favorite_moods: [],
+}
+
+export function createSectionSyllableSummary(params: {
+  tag: string
+  lineCounts: number[]
+  min: number
+  max: number
+  avg: number
+}): SectionSyllableSummary {
+  const spread = params.max - params.min
+  const isInconsistent = params.lineCounts.length >= 2 && spread > 4
+  return {
+    tag: params.tag,
+    lineCounts: Object.freeze([...params.lineCounts]),
+    min: params.min,
+    max: params.max,
+    avg: params.avg,
+    isInconsistent,
+  }
+}
+
+export function normalizedLockSection(lock: Pick<LockedLine, 'sectionTag'>): string {
+  return lock.sectionTag.trim().toLowerCase()
+}

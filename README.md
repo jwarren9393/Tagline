@@ -26,7 +26,7 @@ npm run deploy     # Build and deploy Cloudflare Worker
 ## Roadmap
 
 - **Phase 0 (Complete):** Repository setup, PWA scaffold, Cloudflare Worker with static assets and `/api/health`.
-- **Phase 1:** Core lyric craft prompts & analysis engine, Dexie database & `.tagline.json` backups, NanoGPT SSE streaming client, model catalog, and dark studio theme.
+- **Phase 1 (Complete):** Core lyric craft prompts & analysis engine, offline Fontsource typography, Dexie database (`tagline_pwa`) & `.tagline.json` backups, NanoGPT SSE streaming client, live model catalog/credits/runtime stats, stateless `/api/nanogpt/*` Worker proxy fallback, and dark studio Settings UI.
 - **Phase 2:** Multi-pass Generate & Lyric Rescue pipeline, Results power-ups (Lines & Locks, Version History, Diff View, EvalPanel, Suno limits), and History.
 - **Phase 3:** Cloudflare Worker proxy endpoints for MusicBrainz, Deezer, and Genius + Inspiration DNA intake.
 - **Phase 4:** Songwriting Tab (drafts, flow check, rhyme helper, boneyard, Web Audio metronome + tap tempo, voice memos), PWA polish, accessibility contrast tests, and final cleanup.
