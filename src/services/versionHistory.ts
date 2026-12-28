@@ -14,7 +14,7 @@ export function createVersionSnapshot(params: {
 }): SongVersion {
   return {
     id: params.id ?? `ver_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    label: params.label,
+    label: stripRestoredPrefix(params.label) || 'Version',
     createdAt: params.createdAt ?? new Date().toISOString(),
     title: params.result.title,
     lyrics: params.result.lyrics,
@@ -25,8 +25,106 @@ export function createVersionSnapshot(params: {
   }
 }
 
+export function stripRestoredPrefix(label: string): string {
+  return label.replace(/^(?:Restored:\s*)+/i, '').trim()
+}
+
+export function formatRestoredLabel(label: string): string {
+  const base = stripRestoredPrefix(label)
+  return `Restored: ${base || 'Version'}`
+}
+
+function isRestoredLabel(label: string): boolean {
+  return /^Restored:\s*/i.test(label.trim())
+}
+
+function versionContentKey(
+  v: Pick<SongVersion, 'lyrics' | 'stylePrompt' | 'excludeStyles'>,
+): string {
+  return `${v.lyrics}\u0000${v.stylePrompt}\u0000${v.excludeStyles}`
+}
+
 /**
- * Appends a version snapshot and caps total count at MAX_SONG_VERSIONS (20),
+ * Normalizes labels by stripping any repeated `Restored: ` prefixes and removes
+ * duplicate versions that share identical `lyrics`, `stylePrompt`, and `excludeStyles`,
+ * preferring the earliest non-`Restored:` entry over any `Restored:` copy.
+ */
+export function dedupeVersions(versions: readonly SongVersion[]): SongVersion[] {
+  const chosenByKey = new Map<string, { version: SongVersion; isRestored: boolean; index: number }>()
+
+  for (let i = 0; i < versions.length; i++) {
+    const raw = versions[i]
+    const key = versionContentKey(raw)
+    const rawIsRestored = isRestoredLabel(raw.label)
+    const cleanedLabel = stripRestoredPrefix(raw.label) || 'Version'
+    const cleaned: SongVersion =
+      cleanedLabel === raw.label ? raw : { ...raw, label: cleanedLabel }
+
+    const existing = chosenByKey.get(key)
+    if (!existing) {
+      chosenByKey.set(key, { version: cleaned, isRestored: rawIsRestored, index: i })
+      continue
+    }
+
+    // Prefer the earliest real (non-Restored) entry over any Restored: copy.
+    if (existing.isRestored && !rawIsRestored) {
+      chosenByKey.set(key, { version: cleaned, isRestored: false, index: existing.index })
+    }
+  }
+
+  return Array.from(chosenByKey.values())
+    .sort((a, b) => a.index - b.index)
+    .map((entry) => entry.version)
+}
+
+export function didVersionsChange(
+  before: readonly SongVersion[],
+  after: readonly SongVersion[],
+): boolean {
+  if (before.length !== after.length) return true
+  for (let i = 0; i < before.length; i++) {
+    if (before[i].id !== after[i].id || before[i].label !== after[i].label) {
+      return true
+    }
+  }
+  return false
+}
+
+/**
+ * Removes a single version by id while preventing deletion of the sole remaining version.
+ */
+export function deleteVersion(
+  versions: readonly SongVersion[],
+  versionId: string,
+): SongVersion[] {
+  if (versions.length <= 1) return [...versions]
+  const next = versions.filter((v) => v.id !== versionId)
+  return next.length === 0 ? [...versions] : next
+}
+
+/**
+ * Prunes version history down to a single snapshot representing the current result.
+ */
+export function keepCurrentOnlyVersion(
+  versions: readonly SongVersion[],
+  currentResult: GenerationResult,
+  now?: string,
+): SongVersion[] {
+  const deduped = dedupeVersions(versions)
+  const matching = deduped.find((v) => isSameResultSnapshot(v, currentResult))
+  if (matching) return [matching]
+  return [
+    createVersionSnapshot({
+      result: currentResult,
+      label: 'Current draft',
+      source: 'edit',
+      createdAt: now,
+    }),
+  ]
+}
+
+/**
+ * Deduplicates, appends a version snapshot, and caps total count at MAX_SONG_VERSIONS (20),
  * always keeping the initial version (index 0) plus the most recent (cap - 1).
  */
 export function pushVersionSnapshot(
@@ -34,10 +132,10 @@ export function pushVersionSnapshot(
   snapshot: SongVersion,
   cap = MAX_SONG_VERSIONS,
 ): SongVersion[] {
-  const next = [...versions, snapshot]
-  if (next.length <= cap) return next
-  if (cap <= 1) return [next[next.length - 1]]
-  return [next[0], ...next.slice(next.length - (cap - 1))]
+  const deduped = dedupeVersions([...versions, snapshot])
+  if (deduped.length <= cap) return deduped
+  if (cap <= 1) return [deduped[deduped.length - 1]]
+  return [deduped[0], ...deduped.slice(deduped.length - (cap - 1))]
 }
 
 export function applyVersionToResult(
@@ -52,15 +150,6 @@ export function applyVersionToResult(
     excludeStyles: version.excludeStyles,
     notes: version.notes ?? current.notes,
   }
-}
-
-export function stripRestoredPrefix(label: string): string {
-  return label.replace(/^(?:Restored:\s*)+/i, '').trim()
-}
-
-export function formatRestoredLabel(label: string): string {
-  const base = stripRestoredPrefix(label)
-  return `Restored: ${base || 'Version'}`
 }
 
 export function isSameResultSnapshot(
@@ -96,18 +185,21 @@ export function selectVersionSnapshot(params: {
   changed: boolean
 } {
   const { currentResult, versions, selectedVersion, now, cap = MAX_SONG_VERSIONS } = params
+  const cleanVersions = dedupeVersions(versions)
   if (isSameResultSnapshot(selectedVersion, currentResult)) {
     return {
       nextResult: currentResult,
-      nextVersions: [...versions],
+      nextVersions: cleanVersions,
       changed: false,
     }
   }
 
   const nextResult = applyVersionToResult(currentResult, selectedVersion)
-  const currentAlreadySaved = versions.some((v) => isSameResultSnapshot(v, currentResult))
+  const currentAlreadySaved = cleanVersions.some((v) =>
+    isSameResultSnapshot(v, currentResult),
+  )
 
-  let nextVersions = [...versions]
+  let nextVersions = cleanVersions
   if (!currentAlreadySaved) {
     const unsavedSnap = createVersionSnapshot({
       result: currentResult,

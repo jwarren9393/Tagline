@@ -410,4 +410,96 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     await user.click(screen.getByRole('button', { name: 'Expand AI Review' }))
     expect(screen.getByText('Strong hook and natural phrasing.')).toBeInTheDocument()
   })
+
+  it('opens Versions popover, auto-dedupes corrupted versions, and supports delete & keep current only', async () => {
+    const user = userEvent.setup()
+    // Seed directly into IndexedDB bypassing upsertSession to simulate a legacy corrupted session
+    await db.sessions.put({
+      id: 'ver-pop-1',
+      createdAt: '2026-12-27T00:00:00.000Z',
+      updatedAt: '2026-12-27T00:00:00.000Z',
+      idea: { rawIdea: 'Test song', mode: 'generate' },
+      result: {
+        title: 'Clean Versions',
+        lyrics: '[Verse 1]\nVersion two lyrics',
+        stylePrompt: 'folk',
+        excludeStyles: '',
+      },
+      versions: [
+        {
+          id: 'v0',
+          label: 'Initial draft',
+          createdAt: '2026-12-27T00:00:00.000Z',
+          title: 'Clean Versions',
+          lyrics: '[Verse 1]\nVersion one lyrics',
+          stylePrompt: 'folk',
+          excludeStyles: '',
+          source: 'initial',
+        },
+        {
+          id: 'v1',
+          label: 'Restored: Initial draft',
+          createdAt: '2026-12-27T00:01:00.000Z',
+          title: 'Clean Versions',
+          lyrics: '[Verse 1]\nVersion one lyrics',
+          stylePrompt: 'folk',
+          excludeStyles: '',
+          source: 'revert',
+        },
+        {
+          id: 'v2',
+          label: 'Restored: Restored: Initial draft',
+          createdAt: '2026-12-27T00:02:00.000Z',
+          title: 'Clean Versions',
+          lyrics: '[Verse 1]\nVersion one lyrics',
+          stylePrompt: 'folk',
+          excludeStyles: '',
+          source: 'revert',
+        },
+        {
+          id: 'v3',
+          label: 'Second draft',
+          createdAt: '2026-12-27T00:03:00.000Z',
+          title: 'Clean Versions',
+          lyrics: '[Verse 1]\nVersion two lyrics',
+          stylePrompt: 'folk',
+          excludeStyles: '',
+          source: 'refine',
+        },
+      ],
+      tags: [],
+    })
+
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    )
+
+    await user.click(screen.getByRole('link', { name: /history/i }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Clean Versions' })).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole('button', { name: 'Clean Versions' }))
+
+    // Auto-deduped from 4 down to 2 distinct versions
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Version history' })).toHaveTextContent('Versions (2)')
+    })
+
+    // Open popover and delete Initial draft -> 1 version left (trash button disappears)
+    await user.click(screen.getByRole('button', { name: 'Version history' }))
+    await user.click(screen.getByRole('button', { name: 'Delete version Initial draft' }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Version history' })).toHaveTextContent('Versions (1)')
+    })
+    expect(screen.queryByRole('button', { name: /Delete version/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Keep current only' })).not.toBeInTheDocument()
+
+    // Persisted cleaned state in IndexedDB
+    const stored = await db.sessions.get('ver-pop-1')
+    expect(stored?.versions).toHaveLength(1)
+    expect(stored?.versions?.[0].id).toBe('v3')
+  })
 })

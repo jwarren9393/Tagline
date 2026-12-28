@@ -4,7 +4,7 @@
 >
 > **Agent guide:** [`AGENTS.md`](AGENTS.md) · **User guide:** [`README.md`](README.md)
 >
-> **Last updated:** 2026-12-28 · **Phase:** Session Simplification & Review-Sheet Overhaul · **Tests:** 90
+> **Last updated:** 2026-12-28 · **Phase:** Session Simplification & Review-Sheet Overhaul · **Tests:** 93
 
 ---
 
@@ -42,7 +42,7 @@ Tagline/
 │   └── index.test.ts           # Worker unit tests (10 tests)
 └── src/
     ├── main.tsx · App.tsx · index.css # Install capture, single-shell nav, keyboard shortcuts, ErrorBoundary & PWA polish
-    ├── App.test.tsx            # Studio shell, Settings Hub, Vibe Vault, Songwriting->Rescue handoff, 2-tab Session & Review Sheet tests (9 tests)
+    ├── App.test.tsx            # Studio shell, Settings Hub, Vibe Vault, Songwriting->Rescue handoff, 2-tab Session, Review Sheet & Versions popover tests (10 tests)
     ├── themeContrast.test.ts   # WCAG AA (>= 4.5:1) contrast checks for src/index.css tokens (10 tests)
     ├── test/setup.ts           # fake-indexeddb + @testing-library/jest-dom
     ├── types/
@@ -73,7 +73,7 @@ Tagline/
     │   ├── inspirationDnaService.ts # Orchestrates MB/Deezer/Genius enrichment + abstract DNA extraction (no Genius persistence)
     │   ├── inspirationDnaService.test.ts
     │   ├── diffService.ts      # LCS line diff, unified formatter, section tag extraction & revertSection
-    │   ├── versionHistory.ts   # SongVersion snapshot helpers (cap 20, keeps initial + recent 19, non-recursive restore switching)
+    │   ├── versionHistory.ts   # SongVersion snapshot helpers (cap 20, dedupe/prune Restored: chains, delete & keep-current-only)
     │   ├── diffAndVersions.test.ts
     │   ├── llmJudge.ts         # Unified AI Review rubric call (rhyme feel/flow, clichés, hook strength, suggestions)
     │   ├── lyricPipeline.ts    # Generate & Lyric Rescue multi-pass pipeline, Split-Model, streaming, cancel/resume, A/B, Refine, Chat

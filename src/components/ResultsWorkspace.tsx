@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   BookmarkPlus,
+  ChevronDown,
   Copy,
   Download,
+  History,
   Loader2,
   MoreHorizontal,
   Redo2,
   RefreshCw,
   Send,
   Tag,
+  Trash2,
   Undo2,
   Wand2,
   X,
@@ -44,6 +47,8 @@ interface ResultsWorkspaceProps {
   canUndo: boolean
   canRedo: boolean
   onSelectVersion: (version: SongVersion) => void
+  onDeleteVersion?: (versionId: string) => void
+  onKeepCurrentOnly?: () => void
   onMakeMoreSpecific: () => Promise<void>
   onRegenerateSection: (sectionTag: string) => Promise<void>
   onRunJudge: () => Promise<void>
@@ -69,6 +74,17 @@ function GaugePill({ gauge }: { gauge: SunoCharGauge }) {
   )
 }
 
+function formatShortTime(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}
+
 export function ResultsWorkspace({
   session,
   onUpdateResult,
@@ -78,6 +94,8 @@ export function ResultsWorkspace({
   canUndo,
   canRedo,
   onSelectVersion,
+  onDeleteVersion,
+  onKeepCurrentOnly,
   onMakeMoreSpecific,
   onRegenerateSection,
   onRunJudge,
@@ -93,6 +111,7 @@ export function ResultsWorkspace({
 
   const [tab, setTab] = useState<ResultSubTab>('editor')
   const [moreOpen, setMoreOpen] = useState(false)
+  const [versionsOpen, setVersionsOpen] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [sectionTag, setSectionTag] = useState<string>('')
   const [chatInput, setChatInput] = useState('')
@@ -100,6 +119,7 @@ export function ResultsWorkspace({
   const [tagInput, setTagInput] = useState('')
 
   const moreMenuRef = useRef<HTMLDivElement | null>(null)
+  const versionsMenuRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     if (!moreOpen) return
@@ -111,6 +131,17 @@ export function ResultsWorkspace({
     document.addEventListener('mousedown', onPointerDown)
     return () => document.removeEventListener('mousedown', onPointerDown)
   }, [moreOpen])
+
+  useEffect(() => {
+    if (!versionsOpen) return
+    const onPointerDown = (event: MouseEvent) => {
+      if (versionsMenuRef.current && !versionsMenuRef.current.contains(event.target as Node)) {
+        setVersionsOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    return () => document.removeEventListener('mousedown', onPointerDown)
+  }, [versionsOpen])
 
   const sectionTags = useMemo(() => extractSectionTags(result.lyrics), [result.lyrics])
   const activeSectionTag =
@@ -237,23 +268,96 @@ export function ResultsWorkspace({
               <Redo2 className="h-4 w-4" />
             </button>
             {versions.length > 0 && (
-              <select
-                aria-label="Version history"
-                defaultValue=""
-                onChange={(e) => {
-                  const found = versions.find((v) => v.id === e.target.value)
-                  if (found) onSelectVersion(found)
-                  e.target.value = ''
-                }}
-                className="studio-input py-1.5 text-xs w-auto max-w-[140px]"
-              >
-                <option value="">Versions ({versions.length})</option>
-                {versions.map((v, i) => (
-                  <option key={v.id} value={v.id}>
-                    {i + 1}. {v.label}
-                  </option>
-                ))}
-              </select>
+              <div ref={versionsMenuRef} className="relative">
+                <button
+                  type="button"
+                  aria-label="Version history"
+                  aria-expanded={versionsOpen}
+                  onClick={() => {
+                    setMoreOpen(false)
+                    setVersionsOpen((v) => !v)
+                  }}
+                  className="studio-btn-outline py-1.5 px-2.5 text-xs whitespace-nowrap"
+                >
+                  <History className="h-3.5 w-3.5 text-text-muted shrink-0" />
+                  <span>Versions ({versions.length})</span>
+                  <ChevronDown className="h-3 w-3 text-text-muted shrink-0" />
+                </button>
+
+                {versionsOpen && (
+                  <div
+                    role="menu"
+                    aria-label="Saved versions"
+                    className="absolute right-0 mt-2 w-72 max-w-[85vw] z-30 rounded-xl border border-line bg-ink-elevated shadow-xl p-2 space-y-2"
+                  >
+                    <ul className="max-h-64 overflow-y-auto space-y-1">
+                      {versions.map((v, i) => {
+                        const isCurrent =
+                          v.lyrics === result.lyrics &&
+                          v.stylePrompt === result.stylePrompt &&
+                          v.excludeStyles === result.excludeStyles
+                        return (
+                          <li
+                            key={v.id}
+                            className={`flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs transition-colors ${
+                              isCurrent ? 'bg-mint/10 border border-mint/30' : 'hover:bg-ink-soft'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                onSelectVersion(v)
+                                setVersionsOpen(false)
+                              }}
+                              className="flex-1 min-w-0 text-left cursor-pointer"
+                            >
+                              <div className="font-medium text-text truncate">
+                                {i + 1}. {v.label}
+                              </div>
+                              <div className="text-[10px] text-text-muted">
+                                {formatShortTime(v.createdAt)}
+                                {isCurrent ? ' · Current' : ''}
+                              </div>
+                            </button>
+                            {versions.length > 1 && onDeleteVersion && (
+                              <button
+                                type="button"
+                                aria-label={`Delete version ${v.label}`}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  onDeleteVersion(v.id)
+                                  showNotice(`Deleted “${v.label}”.`)
+                                }}
+                                className="p-1.5 rounded-md text-text-muted hover:text-danger hover:bg-danger/10 cursor-pointer shrink-0"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </li>
+                        )
+                      })}
+                    </ul>
+
+                    {versions.length > 1 && onKeepCurrentOnly && (
+                      <div className="border-t border-line pt-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onKeepCurrentOnly()
+                            setVersionsOpen(false)
+                            showNotice('Cleared older versions. Kept current only.')
+                          }}
+                          className="w-full flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-amber hover:bg-amber/10 cursor-pointer"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          Keep current only
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
             )}
 
             <div ref={moreMenuRef} className="relative">

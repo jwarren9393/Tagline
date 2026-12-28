@@ -8,11 +8,13 @@ import {
   upsertSessions,
   type TaglineDatabase,
 } from '@/db/taglineDb'
+import { dedupeVersions } from '@/services/versionHistory'
 import type {
   AppSettings,
   GenerationResult,
   GenerationSession,
   SongIdea,
+  SongVersion,
   VibeProfile,
 } from '@/types/tagline'
 
@@ -82,6 +84,9 @@ function assertValidSession(value: unknown, indexLabel = 'session'): GenerationS
     throw new ExportError(`Invalid ${indexLabel} "${id}": missing "result" object.`)
   }
   const now = new Date().toISOString()
+  const versions = Array.isArray(value.versions)
+    ? dedupeVersions(value.versions as SongVersion[])
+    : undefined
   return {
     ...value,
     id,
@@ -90,6 +95,7 @@ function assertValidSession(value: unknown, indexLabel = 'session'): GenerationS
     idea: value.idea as SongIdea,
     result: value.result as GenerationResult,
     pinned: value.pinned === true,
+    ...(versions ? { versions } : {}),
   }
 }
 

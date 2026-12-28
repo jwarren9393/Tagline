@@ -26,6 +26,10 @@ import {
 import { promptEval } from '@/services/promptEval'
 import {
   createVersionSnapshot,
+  dedupeVersions,
+  deleteVersion,
+  didVersionsChange,
+  keepCurrentOnlyVersion,
   pushVersionSnapshot,
   selectVersionSnapshot,
 } from '@/services/versionHistory'
@@ -265,8 +269,16 @@ export default function App() {
   }
 
   function handleOpenSession(session: GenerationSession): void {
-    setSessionIdea(session.idea)
-    setActiveSession(session)
+    const rawVersions = session.versions ?? []
+    const cleanedVersions = dedupeVersions(rawVersions)
+    const normalizedSession = didVersionsChange(rawVersions, cleanedVersions)
+      ? { ...session, versions: cleanedVersions }
+      : session
+    if (normalizedSession !== session) {
+      void persistSession(normalizedSession)
+    }
+    setSessionIdea(normalizedSession.idea)
+    setActiveSession(normalizedSession)
     setUndoStack([])
     setRedoStack([])
     setPasses([])
@@ -375,6 +387,38 @@ export default function App() {
       updatedAt: new Date().toISOString(),
       result: nextResult,
       evalSummary: promptEval.evaluateResult(nextResult),
+      versions: nextVersions,
+    }
+    setActiveSession(updated)
+    void persistSession(updated)
+  }
+
+  function handleDeleteVersion(versionId: string): void {
+    if (!activeSession) return
+    const currentVersions = activeSession.versions ?? []
+    if (currentVersions.length <= 1) return
+    const nextVersions = deleteVersion(currentVersions, versionId)
+    if (nextVersions.length === currentVersions.length) return
+    const updated: GenerationSession = {
+      ...activeSession,
+      updatedAt: new Date().toISOString(),
+      versions: nextVersions,
+    }
+    setActiveSession(updated)
+    void persistSession(updated)
+  }
+
+  function handleKeepCurrentOnlyVersion(): void {
+    if (!activeSession) return
+    const currentVersions = activeSession.versions ?? []
+    const nextVersions = keepCurrentOnlyVersion(
+      currentVersions,
+      activeSession.result,
+      new Date().toISOString(),
+    )
+    const updated: GenerationSession = {
+      ...activeSession,
+      updatedAt: new Date().toISOString(),
       versions: nextVersions,
     }
     setActiveSession(updated)
@@ -706,6 +750,8 @@ export default function App() {
                   canUndo={undoStack.length > 0}
                   canRedo={redoStack.length > 0}
                   onSelectVersion={handleSelectVersion}
+                  onDeleteVersion={handleDeleteVersion}
+                  onKeepCurrentOnly={handleKeepCurrentOnlyVersion}
                   onMakeMoreSpecific={handleMakeMoreSpecific}
                   onRegenerateSection={handleRegenerateSection}
                   onRunJudge={handleRunJudge}

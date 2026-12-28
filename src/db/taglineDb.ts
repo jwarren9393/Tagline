@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie'
+import { dedupeVersions, didVersionsChange } from '@/services/versionHistory'
 import {
   DEFAULT_APP_SETTINGS,
   type AppSettings,
@@ -76,11 +77,29 @@ export async function enforceSessionCap(
   return idsToDelete.length
 }
 
+function sanitizeSessionVersions(session: GenerationSession): {
+  session: GenerationSession
+  changed: boolean
+} {
+  if (!session.versions || session.versions.length === 0) {
+    return { session, changed: false }
+  }
+  const cleaned = dedupeVersions(session.versions)
+  if (!didVersionsChange(session.versions, cleaned)) {
+    return { session, changed: false }
+  }
+  return {
+    session: { ...session, versions: cleaned },
+    changed: true,
+  }
+}
+
 export async function upsertSession(
   session: GenerationSession,
   database: TaglineDatabase = db,
 ): Promise<void> {
-  await database.sessions.put(session)
+  const { session: cleaned } = sanitizeSessionVersions(session)
+  await database.sessions.put(cleaned)
   await enforceSessionCap(database)
 }
 
@@ -89,16 +108,29 @@ export async function upsertSessions(
   database: TaglineDatabase = db,
 ): Promise<number> {
   if (sessions.length === 0) return 0
-  await database.sessions.bulkPut([...sessions])
+  const cleaned = sessions.map((s) => sanitizeSessionVersions(s).session)
+  await database.sessions.bulkPut(cleaned)
   await enforceSessionCap(database)
-  return sessions.length
+  return cleaned.length
 }
 
 export async function listSessions(
   database: TaglineDatabase = db,
 ): Promise<GenerationSession[]> {
   const all = await database.sessions.toArray()
-  return all.sort((a, b) => {
+  const dirty: GenerationSession[] = []
+  const cleanedAll = all.map((s) => {
+    const { session, changed } = sanitizeSessionVersions(s)
+    if (changed) dirty.push(session)
+    return session
+  })
+  if (dirty.length > 0) {
+    // Schedule persistence outside any Dexie liveQuery read-only context.
+    setTimeout(() => {
+      void database.sessions.bulkPut(dirty).catch(() => {})
+    }, 0)
+  }
+  return cleanedAll.sort((a, b) => {
     const aPinned = a.pinned === true ? 1 : 0
     const bPinned = b.pinned === true ? 1 : 0
     if (aPinned !== bPinned) return bPinned - aPinned

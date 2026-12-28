@@ -8,7 +8,10 @@ import {
 import {
   MAX_SONG_VERSIONS,
   createVersionSnapshot,
+  dedupeVersions,
+  deleteVersion,
   formatRestoredLabel,
+  keepCurrentOnlyVersion,
   pushVersionSnapshot,
   selectVersionSnapshot,
   stripRestoredPrefix,
@@ -161,5 +164,87 @@ Edited hook`
     expect(fromUnsaved.nextVersions).toHaveLength(3)
     expect(fromUnsaved.nextVersions[2].lyrics).toBe('[Verse 1]\nUnsaved draft')
     expect(fromUnsaved.nextVersions[2].label).toBe('Before restore')
+  })
+
+  it('dedupeVersions collapses duplicate Restored: chains and preserves distinct versions', () => {
+    const initial = {
+      id: 'v0',
+      label: 'Initial draft',
+      createdAt: '2026-12-27T00:00:00.000Z',
+      title: 'Midnight',
+      lyrics: '[Verse 1]\nFirst draft',
+      stylePrompt: 'folk',
+      excludeStyles: '',
+      source: 'initial' as const,
+    }
+    const restored1 = {
+      ...initial,
+      id: 'v1',
+      label: 'Restored: Initial draft',
+      createdAt: '2026-12-27T00:01:00.000Z',
+      source: 'revert' as const,
+    }
+    const restored2 = {
+      ...initial,
+      id: 'v2',
+      label: 'Restored: Restored: Initial draft',
+      createdAt: '2026-12-27T00:02:00.000Z',
+      source: 'revert' as const,
+    }
+    const distinct = {
+      id: 'v3',
+      label: 'Restored: Verse 2 rewrite',
+      createdAt: '2026-12-27T00:03:00.000Z',
+      title: 'Midnight',
+      lyrics: '[Verse 1]\nUpdated draft',
+      stylePrompt: 'folk',
+      excludeStyles: '',
+      source: 'refine' as const,
+    }
+
+    const cleaned = dedupeVersions([initial, restored1, restored2, distinct])
+    expect(cleaned).toHaveLength(2)
+    expect(cleaned[0].id).toBe('v0')
+    expect(cleaned[0].label).toBe('Initial draft')
+    expect(cleaned[1].id).toBe('v3')
+    expect(cleaned[1].label).toBe('Verse 2 rewrite')
+
+    // Even if a Restored: copy appears earlier, prefer the non-Restored entry
+    const reversed = dedupeVersions([restored1, initial])
+    expect(reversed).toHaveLength(1)
+    expect(reversed[0].id).toBe('v0')
+    expect(reversed[0].label).toBe('Initial draft')
+  })
+
+  it('deleteVersion removes an entry while preventing deleting the sole remaining version', () => {
+    const v0 = createVersionSnapshot({
+      id: 'v0',
+      label: 'Initial draft',
+      result: { title: 'T', lyrics: 'A', stylePrompt: 'folk', excludeStyles: '' },
+    })
+    const v1 = createVersionSnapshot({
+      id: 'v1',
+      label: 'Second draft',
+      result: { title: 'T', lyrics: 'B', stylePrompt: 'folk', excludeStyles: '' },
+    })
+
+    const afterDelete = deleteVersion([v0, v1], 'v1')
+    expect(afterDelete).toHaveLength(1)
+    expect(afterDelete[0].id).toBe('v0')
+
+    // Cannot delete the last remaining version
+    const blocked = deleteVersion(afterDelete, 'v0')
+    expect(blocked).toHaveLength(1)
+    expect(blocked[0].id).toBe('v0')
+
+    // Keep current only prunes to the matching active result
+    const kept = keepCurrentOnlyVersion([v0, v1], {
+      title: 'T',
+      lyrics: 'B',
+      stylePrompt: 'folk',
+      excludeStyles: '',
+    })
+    expect(kept).toHaveLength(1)
+    expect(kept[0].id).toBe('v1')
   })
 })
