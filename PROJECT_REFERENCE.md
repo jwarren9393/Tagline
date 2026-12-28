@@ -4,7 +4,7 @@
 >
 > **Agent guide:** [`AGENTS.md`](AGENTS.md) · **User guide:** [`README.md`](README.md)
 >
-> **Last updated:** 2026-12-27 · **Phase:** 4 (Complete) · **Tests:** 80
+> **Last updated:** 2026-12-27 · **Phase:** 4 + UI & Feature-Parity Polish Pass · **Tests:** 84
 
 ---
 
@@ -42,7 +42,7 @@ Tagline/
 │   └── index.test.ts           # Worker unit tests (10 tests)
 └── src/
     ├── main.tsx · App.tsx · index.css # Install capture, single-shell nav, keyboard shortcuts, ErrorBoundary & PWA polish
-    ├── App.test.tsx            # Studio shell, Settings & intake isolation tests (3 tests)
+    ├── App.test.tsx            # Studio shell, Settings Hub, Vibe Vault, Songwriting->Rescue handoff & Session parity tests (7 tests)
     ├── themeContrast.test.ts   # WCAG AA (>= 4.5:1) contrast checks for src/index.css tokens (10 tests)
     ├── test/setup.ts           # fake-indexeddb + @testing-library/jest-dom
     ├── types/
@@ -104,11 +104,13 @@ Tagline/
     │   ├── ResultsWorkspace.tsx     # Editable Lyrics/Style/Exclude/Title, Undo/Redo, versions, share/export, chat
     │   ├── StorageNudge.tsx         # Dismissible navigator.storage.persist() prompt once local data exists
     │   ├── UpdateBanner.tsx         # "Restart now" banner (suppressed while generating or recording)
+    │   ├── VibeVaultSheet.tsx       # Dexie vibeVault picker/manager modal sheet (apply, save, delete presets)
     │   └── pwaPolish.test.tsx       # UpdateBanner, install prompt, StorageNudge & ErrorBoundary tests (4 tests)
     └── screens/
-        ├── HistoryScreen.tsx        # Search, filter (All/Pinned/Rescue), open/pin/delete/reuse, import/export
-        ├── SettingsScreen.tsx       # API key, Subscription/PAYG toggle, Split-Model Mode, Install Tagline, backups
-        └── SongwritingScreen.tsx    # Drafts, auto-save, Flow Check, Rhyme Helper, Boneyard, Metronome, Voice Memos
+        ├── ApiConnectionScreen.tsx  # Dedicated /settings/api view (key, credits, billing toggle, catalog filters, favorites, Split-Model card)
+        ├── HistoryScreen.tsx        # Compact header, rounded search, All/rescue/pinned pills, PromptEval badges & inline actions
+        ├── SettingsScreen.tsx       # Two-level Settings Hub (API & models, Inspiration DNA, Universal backup, App & storage)
+        └── SongwritingScreen.tsx    # Compact pill toolbar (Drafts/Boneyard/Memos/Rhymes sheets), Metronome card, Flow bar, Rescue handoff
 ```
 
 ---
@@ -158,3 +160,4 @@ Tagline/
 - **Phase 2 ✅ Complete:** Multi-pass **Generate** & **Lyric Rescue** pipelines with streaming, checkpoint/resume, Split-Model routing, post-generate refinement (`makeMoreSpecific`, `regenerateSection`, `sendChat`, `LlmJudge`, A/B test), mobile-first shell with isolated intake states, History screen, and Results power-ups (Lines & Locks, Version History/Undo/Redo, Diff View & Revert Section, EvalPanel, Suno Pack share/export).
 - **Phase 3 ✅ Complete:** CORS-free Worker proxy endpoints (`/api/dna/musicbrainz`, `/api/dna/deezer`, `/api/dna/genius`), strict `trackMatch` clients, partial-source fallback, ephemeral Genius lyric analysis, and Inspiration DNA integration in `NewSongIntake` and Pass 0.
 - **Phase 4 ✅ Complete:** **Songwriting Studio** (auto-save drafts, Boneyard scratchpad, quick Suno structure tags, Flow Check, Rhyme Helper, sample-accurate Web Audio API metronome + tap tempo, `MediaRecorder` voice memos stored as local `Blob`s with safe object URL cleanup), PWA polish (`UpdateBanner`, install capture, `StorageNudge`, Error Boundaries, keyboard shortcuts), WCAG AA contrast test suite (`≥ 4.5:1`), and standalone documentation scrub.
+- **UI & Feature-Parity Polish Pass ✅ Complete:** Compact single-row header with amber status dot and mint segmented pill navigation (`New | Rescue | Write | Session`), flat card-free **New Song** (Fraunces heading, inline Inspiration DNA, Vibe Vault sheet, favorite-pinned Genre & multi-select Mood picker) and **Lyric Rescue** (amber toggle switches), **Songwriting Studio** (2-row pill toolbar with modal sheets, compact Metronome card with time signature & stepper, single-row scrollable tags, inline Flow check bar, and Lyric Rescue handoff with BPM), two-level **Settings Hub** + dedicated `/settings/api` **API & connection** screen, compact **History** cards with `PromptEval` scores, and **Session** parity controls (`Save vibe`, `A/B test`, Tags, Takes & Links fed into Refine Chat, syllable range pills) while preserving the 4-tab Session workspace.

@@ -30,6 +30,7 @@ Living document for AI agents working on this repository. **Update `AGENTS.md`, 
 | Phase 2 | Multi-pass Generate & Lyric Rescue pipeline (streaming, checkpoint/resume, Split-Model routing, line locking), post-generate tools (A/B, Judge, Refine), mobile-first UI & Results power-ups | ✅ Complete |
 | Phase 3 | Worker proxy routes (`/api/dna/musicbrainz`, `/api/dna/deezer`, `/api/dna/genius`) & Inspiration DNA integration | ✅ Complete |
 | Phase 4 | Songwriting Studio (auto-save drafts, Flow Check, Rhyme Helper, Boneyard, Web Audio metronome + tap tempo, MediaRecorder voice memos), PWA polish (`UpdateBanner`, install capture, `StorageNudge`, Error Boundaries, keyboard shortcuts), WCAG contrast tests & standalone docs | ✅ Complete |
+| Polish | Compact mobile-first header & mint pill nav (`New | Rescue | Write | Session`), Vibe Vault sheet, multi-select Mood picker, Songwriting modal toolbar + Rescue handoff, Settings Hub + `/settings/api` screen, Session tags/takes/Save vibe | ✅ Complete |
 
 ## Commands
 

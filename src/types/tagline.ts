@@ -179,6 +179,14 @@ export interface EvalSummary {
   readonly ranAt: string
 }
 
+export interface SessionTake {
+  readonly id: string
+  readonly label: string
+  readonly url?: string
+  readonly notes?: string
+  readonly createdAt: string
+}
+
 export interface GenerationSession {
   id: string
   createdAt: string
@@ -189,6 +197,7 @@ export interface GenerationSession {
   versions?: SongVersion[]
   pinned?: boolean
   tags?: string[]
+  takes?: SessionTake[]
   [key: string]: unknown
 }
 
@@ -208,10 +217,12 @@ export interface VibeProfile {
 export interface SongwritingDraft {
   id: string
   title: string
+  targetGenreMood?: string
   lyrics: string
   boneyard?: string
   notes?: string
   bpm?: number | null
+  timeSignature?: '4/4' | '3/4' | '6/8'
   createdAt: string
   updatedAt: string
   [key: string]: unknown

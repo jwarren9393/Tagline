@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Route, Routes, useNavigate } from 'react-router'
-import { History, Music2, PenTool, Settings, Sparkles, Wand2 } from 'lucide-react'
+import { Check, History, Settings } from 'lucide-react'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { NewSongIntake, RescueIntake } from '@/components/IntakeForms'
 import { PipelineProgressCard } from '@/components/PipelineProgressCard'
@@ -8,6 +8,7 @@ import { PwaUpdateHost } from '@/components/PwaUpdateHost'
 import { ResultsWorkspace } from '@/components/ResultsWorkspace'
 import { StorageNudge } from '@/components/StorageNudge'
 import { getSettings, resolveFastModel, upsertSession } from '@/db/taglineDb'
+import { ApiConnectionScreen } from '@/screens/ApiConnectionScreen'
 import { SettingsScreen } from '@/screens/SettingsScreen'
 import { HistoryScreen } from '@/screens/HistoryScreen'
 import { SongwritingScreen } from '@/screens/SongwritingScreen'
@@ -425,14 +426,66 @@ export default function App() {
     }
   }
 
+  function handleUpdateSessionMeta(
+    patch: Partial<Pick<GenerationSession, 'tags' | 'takes'>>,
+  ): void {
+    if (!activeSession) return
+    const updated: GenerationSession = {
+      ...activeSession,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    }
+    setActiveSession(updated)
+    void persistSession(updated)
+  }
+
+  function handleSendDraftToRescue(payload: {
+    title: string
+    lyrics: string
+    targetGenreMood?: string
+    bpm: number | null
+  }): void {
+    setRescueIdea((prev) => ({
+      ...prev,
+      mode: 'rescue',
+      rawIdea: payload.title || prev.rawIdea || 'Lyric Rescue',
+      targetBpm: payload.bpm,
+      rescue: {
+        ...prev.rescue,
+        title: payload.title,
+        lyrics: payload.lyrics,
+        stylePrompt: payload.targetGenreMood?.trim()
+          ? payload.targetGenreMood.trim()
+          : prev.rescue?.stylePrompt ?? '',
+        targetBpm: payload.bpm,
+        preserveStructureStrictly: prev.rescue?.preserveStructureStrictly ?? true,
+        tightenVerseLength: prev.rescue?.tightenVerseLength ?? false,
+        rewriteChorus: prev.rescue?.rewriteChorus ?? false,
+      },
+    }))
+    setActiveTab('rescue')
+  }
+
   async function handleSendChat(message: string): Promise<string> {
     if (!activeSession) return ''
     setBusyAction('chat')
     setErrorMsg(null)
     try {
+      const takes = activeSession.takes ?? []
+      const takesContext =
+        takes.length > 0
+          ? takes
+              .map((t) =>
+                [t.label, t.url ? `(${t.url})` : '', t.notes ? `— ${t.notes}` : '']
+                  .filter(Boolean)
+                  .join(' '),
+              )
+              .join('\n')
+          : undefined
       return await pipeline.sendChat({
         result: activeSession.result,
         message,
+        takesContext,
       })
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Chat refinement failed.'
@@ -444,52 +497,53 @@ export default function App() {
   }
 
   const studioShell = (
-    <div className="min-h-dvh bg-ink text-text px-4 py-5 sm:px-6 pb-16">
-      <div className="mx-auto max-w-3xl space-y-4">
-        {/* Header */}
-        <header className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <img
-              src="/icons/tagline-icon-192.png"
-              alt="Tagline"
-              className="h-9 w-9 rounded-lg border border-line shrink-0"
+    <div className="min-h-dvh bg-ink text-text px-3.5 py-3.5 sm:px-6 sm:py-5 pb-16">
+      <div className="mx-auto max-w-2xl space-y-4">
+        {/* Compact single-row header */}
+        <header className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              aria-hidden="true"
+              className="h-2.5 w-2.5 rounded-full bg-amber shrink-0"
             />
-            <div className="min-w-0">
-              <h1 className="font-display text-2xl font-semibold tracking-tight text-text leading-none">
-                Tagline
-              </h1>
-              <p className="text-[11px] text-text-muted truncate mt-0.5">
-                Suno pre-production &amp; lyric rescue
-              </p>
-            </div>
+            <span className="font-display text-lg font-bold tracking-tight text-text leading-none">
+              Tagline
+            </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <Link to="/history" className="studio-btn-outline text-xs py-1.5 px-2.5">
-              <History className="h-4 w-4 text-mint" />
-              <span className="hidden sm:inline">History</span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Link
+              to="/history"
+              aria-label="History"
+              title="History"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-line bg-ink-elevated text-text-muted hover:text-text hover:border-text-muted transition-colors"
+            >
+              <History className="h-4 w-4" />
             </Link>
-            <Link to="/settings" className="studio-btn-outline text-xs py-1.5 px-2.5">
-              <Settings className="h-4 w-4 text-amber" />
-              <span className="hidden sm:inline">Settings</span>
+            <Link
+              to="/settings"
+              aria-label="Settings"
+              title="Settings"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-line bg-ink-elevated text-text-muted hover:text-text hover:border-text-muted transition-colors"
+            >
+              <Settings className="h-4 w-4" />
             </Link>
           </div>
         </header>
 
-        {/* Segmented switcher */}
+        {/* Sleek single-row rounded segmented pill bar */}
         <nav
           aria-label="Workspace mode"
-          className="grid grid-cols-4 gap-1 rounded-xl border border-line bg-ink-elevated p-1"
+          className="grid grid-cols-4 gap-0.5 rounded-full border border-line bg-ink-elevated p-1"
         >
           {(
             [
-              { id: 'new', label: 'New Song', icon: Sparkles },
-              { id: 'rescue', label: 'Lyric Rescue', icon: Wand2 },
-              { id: 'songwriting', label: 'Songwriting', icon: PenTool },
-              { id: 'session', label: 'Session', icon: Music2 },
+              { id: 'new', label: 'New' },
+              { id: 'rescue', label: 'Rescue' },
+              { id: 'songwriting', label: 'Write' },
+              { id: 'session', label: 'Session' },
             ] as const
           ).map((item) => {
-            const Icon = item.icon
             const active = activeTab === item.id
             return (
               <button
@@ -497,14 +551,14 @@ export default function App() {
                 type="button"
                 aria-pressed={active}
                 onClick={() => setActiveTab(item.id)}
-                className={`flex flex-col sm:flex-row items-center justify-center gap-1 rounded-lg px-2 py-2 text-[11px] sm:text-xs font-medium transition-colors cursor-pointer ${
+                className={`flex items-center justify-center gap-1 rounded-full px-1.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
                   active
-                    ? 'bg-amber text-ink font-semibold'
-                    : 'text-text-muted hover:text-text hover:bg-ink-soft'
+                    ? 'bg-mint text-ink font-semibold'
+                    : 'text-text-muted hover:text-text'
                 }`}
               >
-                <Icon className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">{item.label}</span>
+                {active && <Check className="h-3.5 w-3.5 shrink-0 stroke-[2.5]" />}
+                <span>{item.label}</span>
               </button>
             )
           })}
@@ -526,6 +580,7 @@ export default function App() {
             <NewSongIntake
               idea={newIdea}
               onChange={setNewIdea}
+              onReset={() => setNewIdea(createBlankNewIdea())}
               running={running}
               onSubmit={() => void runPipeline({ mode: 'generate', idea: newIdea })}
               onExtractDna={async ({ artist, song, lyricsExcerpt }) => {
@@ -557,6 +612,7 @@ export default function App() {
             <SongwritingScreen
               onRecordingChange={setIsRecording}
               metronomeToggleSignal={metronomeToggleSignal}
+              onSendToRescue={handleSendDraftToRescue}
             />
           </ErrorBoundary>
         )}
@@ -577,6 +633,7 @@ export default function App() {
                 <ResultsWorkspace
                   session={activeSession}
                   onUpdateResult={updateActiveResult}
+                  onUpdateMeta={handleUpdateSessionMeta}
                   onUndo={handleUndo}
                   onRedo={handleRedo}
                   canUndo={undoStack.length > 0}
@@ -631,6 +688,14 @@ export default function App() {
           element={
             <ErrorBoundary label="Settings" resetKey="settings">
               <SettingsScreen />
+            </ErrorBoundary>
+          }
+        />
+        <Route
+          path="/settings/api"
+          element={
+            <ErrorBoundary label="API & connection" resetKey="settings-api">
+              <ApiConnectionScreen />
             </ErrorBoundary>
           }
         />

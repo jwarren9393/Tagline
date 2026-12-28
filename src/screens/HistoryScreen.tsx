@@ -14,10 +14,13 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import {
   downloadTextFile,
   encodeHistoryFile,
+  encodeSessionFile,
   importSessionsIntoDb,
   parseImport,
+  safeFileBase,
 } from '@/backup/exportService'
 import { db, listSessions, upsertSession } from '@/db/taglineDb'
+import { promptEval } from '@/services/promptEval'
 import type { GenerationSession, SongIdea } from '@/types/tagline'
 
 interface HistoryScreenProps {
@@ -25,7 +28,7 @@ interface HistoryScreenProps {
   onReusePrompt: (idea: SongIdea) => void
 }
 
-type HistoryFilter = 'all' | 'pinned' | 'rescue'
+type HistoryFilter = 'all' | 'rescue' | 'pinned'
 
 export function HistoryScreen({ onOpenSession, onReusePrompt }: HistoryScreenProps) {
   const sessions = useLiveQuery(() => listSessions(), [], [] as GenerationSession[])
@@ -67,6 +70,12 @@ export function HistoryScreen({ onOpenSession, onReusePrompt }: HistoryScreenPro
     setNotice('Deleted session.')
   }
 
+  function handleExportSession(session: GenerationSession): void {
+    const filename = `${safeFileBase(session.result.title || 'session')}.tagline.json`
+    downloadTextFile(filename, encodeSessionFile(session), 'application/json')
+    setNotice(`Exported ${filename}.`)
+  }
+
   function handleExportAll(): void {
     downloadTextFile(
       'tagline-history.tagline.json',
@@ -89,25 +98,32 @@ export function HistoryScreen({ onOpenSession, onReusePrompt }: HistoryScreenPro
   }
 
   return (
-    <div className="min-h-dvh bg-ink text-text px-4 py-6 sm:px-6">
-      <div className="mx-auto max-w-3xl space-y-4">
-        <header className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <Link to="/" className="studio-btn-outline text-xs py-1.5 px-2.5">
+    <div className="min-h-dvh bg-ink text-text px-4 py-4 sm:px-6 sm:py-6">
+      <div className="mx-auto max-w-2xl space-y-3.5">
+        {/* Compact single-row header */}
+        <header className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <Link
+              to="/"
+              aria-label="Back to studio"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-line bg-ink-elevated text-text-muted hover:text-text"
+            >
               <ArrowLeft className="h-4 w-4" />
-              Studio
             </Link>
-            <h1 className="font-display text-2xl font-semibold text-text">History</h1>
+            <h1 className="font-display text-2xl font-semibold text-text leading-none">
+              History
+            </h1>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
-              className="studio-btn-outline text-xs py-1.5"
+              aria-label="Import history"
+              title="Import"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-line bg-ink-elevated text-text-muted hover:text-text cursor-pointer"
             >
-              <Upload className="h-3.5 w-3.5" />
-              Import
+              <Upload className="h-4 w-4" />
             </button>
             <input
               ref={fileRef}
@@ -123,10 +139,11 @@ export function HistoryScreen({ onOpenSession, onReusePrompt }: HistoryScreenPro
               type="button"
               disabled={sessions.length === 0}
               onClick={handleExportAll}
-              className="studio-btn-outline text-xs py-1.5"
+              aria-label="Export all history"
+              title="Export"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-line bg-ink-elevated text-text-muted hover:text-text disabled:opacity-40 cursor-pointer"
             >
-              <Download className="h-3.5 w-3.5" />
-              Export All
+              <Download className="h-4 w-4" />
             </button>
           </div>
         </header>
@@ -140,31 +157,40 @@ export function HistoryScreen({ onOpenSession, onReusePrompt }: HistoryScreenPro
           </div>
         )}
 
-        <div className="flex flex-col sm:flex-row gap-2">
-          <div className="relative flex-1">
-            <Search className="h-4 w-4 text-text-muted absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              aria-label="Search history"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search titles, lyrics, style, ideas…"
-              className="studio-input pl-9"
-            />
-          </div>
-          <div className="flex gap-1 rounded-xl border border-line bg-ink-elevated p-1">
-            {(['all', 'pinned', 'rescue'] as const).map((f) => (
-              <button
-                key={f}
-                type="button"
-                onClick={() => setFilter(f)}
-                className={`rounded-lg px-3 py-1 text-xs font-medium capitalize cursor-pointer ${
-                  filter === f ? 'bg-amber text-ink' : 'text-text-muted hover:text-text'
-                }`}
-              >
-                {f}
-              </button>
-            ))}
-          </div>
+        {/* Rounded search bar */}
+        <div className="relative">
+          <Search className="h-4 w-4 text-text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            aria-label="Search history"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search prompts, lyrics, tags..."
+            className="studio-input rounded-full pl-10 py-2 text-xs"
+          />
+        </div>
+
+        {/* Filter pills */}
+        <div className="flex items-center gap-1.5">
+          {(
+            [
+              { id: 'all', label: 'All' },
+              { id: 'rescue', label: 'rescue' },
+              { id: 'pinned', label: 'pinned' },
+            ] as const
+          ).map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setFilter(f.id)}
+              className={`rounded-full px-3 py-1 text-xs font-medium border transition-colors cursor-pointer ${
+                filter === f.id
+                  ? 'border-amber bg-amber text-ink font-semibold'
+                  : 'border-line bg-ink-elevated text-text-muted hover:text-text'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
         </div>
 
         {filtered.length === 0 ? (
@@ -176,41 +202,93 @@ export function HistoryScreen({ onOpenSession, onReusePrompt }: HistoryScreenPro
             {filtered.map((s) => {
               const isRescue =
                 s.idea.mode === 'rescue' || s.tags?.includes('rescue') || Boolean(s.idea.rescue)
+              const evalSummary = s.evalSummary ?? promptEval.evaluateResult(s.result)
+              const pct =
+                evalSummary.maxScore === 0
+                  ? 0
+                  : Math.round((evalSummary.score / evalSummary.maxScore) * 100)
+              const evalTone =
+                pct >= 85
+                  ? 'border-mint/40 bg-mint/10 text-mint'
+                  : pct >= 65
+                    ? 'border-amber/40 bg-amber/10 text-amber'
+                    : 'border-danger/40 bg-danger/10 text-danger'
+              const tags = (s.tags ?? []).filter((t) => !(isRescue && t === 'rescue'))
+
               return (
                 <li
                   key={s.id}
-                  className="rounded-xl border border-line bg-ink-elevated p-4 space-y-2"
+                  className="rounded-xl border border-line bg-ink-elevated p-3.5 space-y-2"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <button
                         type="button"
                         onClick={() => onOpenSession(s)}
-                        className="text-left font-display text-base font-semibold text-text hover:text-amber transition-colors cursor-pointer"
+                        className="text-left font-display text-base font-semibold text-text hover:text-amber transition-colors cursor-pointer truncate block max-w-full"
                       >
                         {s.result.title || 'Untitled Song'}
                       </button>
-                      <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px] text-text-muted">
-                        <span>{new Date(s.updatedAt || s.createdAt).toLocaleString()}</span>
-                        {s.pinned && (
-                          <span className="rounded bg-amber/15 border border-amber/40 px-1.5 py-0.5 text-amber">
-                            Pinned
-                          </span>
-                        )}
-                        {isRescue && (
-                          <span className="rounded bg-mint/15 border border-mint/40 px-1.5 py-0.5 text-mint">
-                            Rescue
-                          </span>
-                        )}
-                      </div>
+                      <p className="text-xs text-text-muted line-clamp-2 mt-0.5">
+                        {s.idea.rawIdea || s.result.stylePrompt}
+                      </p>
+                    </div>
+
+                    <span
+                      className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-mono font-semibold ${evalTone}`}
+                    >
+                      {pct}%
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-line/50">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-text-muted">
+                      <span>{new Date(s.updatedAt || s.createdAt).toLocaleDateString()}</span>
+                      {s.pinned && (
+                        <span className="rounded-full bg-amber/15 border border-amber/40 px-1.5 py-0.5 text-amber">
+                          pinned
+                        </span>
+                      )}
+                      {isRescue && (
+                        <span className="rounded-full bg-mint/15 border border-mint/40 px-1.5 py-0.5 text-mint">
+                          rescue
+                        </span>
+                      )}
+                      {tags.map((t) => (
+                        <span
+                          key={t}
+                          className="rounded-full bg-ink-soft border border-line px-1.5 py-0.5 text-text-muted"
+                        >
+                          #{t}
+                        </span>
+                      ))}
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
+                        aria-label="Reuse prompt"
+                        title="Reuse prompt"
+                        onClick={() => onReusePrompt(s.idea)}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-line text-text-muted hover:text-amber hover:border-amber cursor-pointer"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Export session"
+                        title="Export session"
+                        onClick={() => handleExportSession(s)}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-line text-text-muted hover:text-text cursor-pointer"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
                         aria-label={s.pinned ? 'Unpin session' : 'Pin session'}
-                        onClick={() => togglePin(s)}
-                        className="studio-btn-outline p-1.5"
+                        title={s.pinned ? 'Unpin session' : 'Pin session'}
+                        onClick={() => void togglePin(s)}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-line text-text-muted hover:text-amber cursor-pointer"
                       >
                         {s.pinned ? (
                           <PinOff className="h-3.5 w-3.5 text-amber" />
@@ -220,23 +298,15 @@ export function HistoryScreen({ onOpenSession, onReusePrompt }: HistoryScreenPro
                       </button>
                       <button
                         type="button"
-                        aria-label="Reuse prompt"
-                        onClick={() => onReusePrompt(s.idea)}
-                        className="studio-btn-outline p-1.5"
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
                         aria-label="Delete session"
-                        onClick={() => deleteSession(s.id)}
-                        className="studio-btn-outline p-1.5 hover:border-danger hover:text-danger"
+                        title="Delete session"
+                        onClick={() => void deleteSession(s.id)}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-line text-text-muted hover:border-danger hover:text-danger cursor-pointer"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>
-                  <p className="text-xs text-text-muted line-clamp-2">{s.idea.rawIdea}</p>
                 </li>
               )
             })}

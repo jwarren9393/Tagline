@@ -1,10 +1,12 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Check, ChevronDown, ChevronUp, Loader2, Sparkles, X } from 'lucide-react'
 import { AutoGrowTextarea } from '@/components/AutoGrowTextarea'
+import { SyllableAnalyzer } from '@/services/syllableAnalyzer'
 import type { EvalSummary, LlmJudgeSummary } from '@/types/tagline'
 
 interface EvalPanelProps {
   evalSummary: EvalSummary
+  lyrics?: string
   llmJudge?: LlmJudgeSummary | null
   judgeRunning?: boolean
   onRunJudge?: () => void
@@ -14,6 +16,7 @@ interface EvalPanelProps {
 
 export function EvalPanel({
   evalSummary,
+  lyrics = '',
   llmJudge,
   judgeRunning = false,
   onRunJudge,
@@ -21,6 +24,10 @@ export function EvalPanel({
   onSunoFeedbackChange,
 }: EvalPanelProps) {
   const [expanded, setExpanded] = useState(false)
+  const sylFeedback = useMemo(
+    () => (lyrics.trim() ? SyllableAnalyzer.analyze(lyrics) : null),
+    [lyrics],
+  )
   const pct =
     evalSummary.maxScore === 0
       ? 0
@@ -72,6 +79,34 @@ export function EvalPanel({
           </button>
         </div>
       </div>
+
+      {sylFeedback && (sylFeedback.sectionSummaries.length > 0 || sylFeedback.syllableNotes.length > 0) && (
+        <div className="pt-2 border-t border-line space-y-2">
+          {sylFeedback.sectionSummaries.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {sylFeedback.sectionSummaries.map((sec, idx) => (
+                <span
+                  key={`${sec.tag}-${idx}`}
+                  className={`rounded-full border px-2 py-0.5 text-[10px] font-mono ${
+                    sec.isInconsistent
+                      ? 'border-amber/50 bg-amber/10 text-amber'
+                      : 'border-mint/40 bg-mint/10 text-mint'
+                  }`}
+                >
+                  {sec.tag} {sec.min === sec.max ? `${sec.min}` : `${sec.min}–${sec.max}`} syl
+                </span>
+              ))}
+            </div>
+          )}
+          {sylFeedback.syllableNotes.length > 0 && (
+            <ul className="space-y-0.5 text-[11px] text-amber">
+              {sylFeedback.syllableNotes.map((note, idx) => (
+                <li key={idx}>• {note}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       {expanded && (
         <ul className="space-y-1.5 pt-1 border-t border-line">

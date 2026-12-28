@@ -10,7 +10,7 @@
   --text-muted: #9aa6b8;
   --amber: #e8a54b;
   --amber-dim: #b87a2e;
-  --mint: #6fcfb0;
+  --mint: #7ee2b8;
   --danger: #e57373;
   --font-display: "Fraunces", Georgia, serif;
   --font-sans: "Source Sans 3", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -110,4 +110,13 @@ body {
 .studio-btn-outline:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

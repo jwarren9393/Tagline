@@ -3,12 +3,18 @@ import {
   Activity,
   Archive,
   BookOpen,
+  Check,
+  ChevronDown,
+  FileText,
   Mic,
+  Minus,
   Pause,
   Play,
   Plus,
   Square,
   Trash2,
+  Wand2,
+  X,
 } from 'lucide-react'
 import { AutoGrowTextarea } from '@/components/AutoGrowTextarea'
 import { ClicheDetector } from '@/services/clicheDetector'
@@ -48,21 +54,35 @@ import type { SongwritingDraft, VoiceMemoRecord } from '@/types/tagline'
 export interface SongwritingScreenProps {
   onRecordingChange?: (recording: boolean) => void
   metronomeToggleSignal?: number
+  onSendToRescue?: (payload: {
+    title: string
+    lyrics: string
+    targetGenreMood?: string
+    bpm: number | null
+  }) => void
+}
+
+type StudioSheet = 'drafts' | 'boneyard' | 'memos' | 'rhymes' | 'flow' | null
+type TimeSignature = '4/4' | '3/4' | '6/8'
+
+function beatsForSignature(sig: TimeSignature): number {
+  if (sig === '3/4') return 3
+  if (sig === '6/8') return 6
+  return 4
 }
 
 export function SongwritingScreen({
   onRecordingChange,
   metronomeToggleSignal = 0,
+  onSendToRescue,
 }: SongwritingScreenProps) {
   const [drafts, setDrafts] = useState<SongwritingDraft[]>([])
   const [activeDraft, setActiveDraft] = useState<SongwritingDraft | null>(null)
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle')
   const [loading, setLoading] = useState(true)
 
-  // Panels
-  const [showFlowCheck, setShowFlowCheck] = useState(false)
-  const [showRhymeHelper, setShowRhymeHelper] = useState(false)
-  const [showBoneyard, setShowBoneyard] = useState(true)
+  // Modal sheets
+  const [openSheet, setOpenSheet] = useState<StudioSheet>(null)
 
   // Rhyme lookup
   const [rhymeQuery, setRhymeQuery] = useState('')
@@ -128,7 +148,7 @@ export function SongwritingScreen({
         setActiveDraft(existing[0])
         await loadMemos(existing[0].id)
       } else {
-        const fresh = await saveDraft(createBlankDraft('First Draft'))
+        const fresh = await saveDraft(createBlankDraft('Untitled draft'))
         if (!active) return
         setDrafts([fresh])
         setActiveDraft(fresh)
@@ -189,6 +209,11 @@ export function SongwritingScreen({
     [scheduleAutoSave],
   )
 
+  const activeTimeSig: TimeSignature =
+    activeDraft?.timeSignature === '3/4' || activeDraft?.timeSignature === '6/8'
+      ? activeDraft.timeSignature
+      : '4/4'
+
   const handleToggleMetronome = useCallback(async () => {
     const engine = engineRef.current
     if (!engine) return
@@ -198,9 +223,10 @@ export function SongwritingScreen({
       return
     }
     engine.setBpm(clampBpm(activeDraft?.bpm ?? DEFAULT_BPM))
+    engine.setBeatsPerBar(beatsForSignature(activeTimeSig))
     const ok = await engine.start()
     setMetroRunning(ok)
-  }, [activeDraft?.bpm])
+  }, [activeDraft?.bpm, activeTimeSig])
 
   useEffect(() => {
     if (metronomeToggleSignal !== lastToggleSignalRef.current) {
@@ -213,6 +239,12 @@ export function SongwritingScreen({
     const nextBpm = clampBpm(raw)
     engineRef.current?.setBpm(nextBpm)
     updateActiveDraft({ bpm: nextBpm })
+  }
+
+  const handleTimeSignatureChange = (sig: TimeSignature) => {
+    engineRef.current?.setBeatsPerBar(beatsForSignature(sig))
+    setCurrentBeat(0)
+    updateActiveDraft({ timeSignature: sig })
   }
 
   const handleTapTempo = () => {
@@ -232,6 +264,7 @@ export function SongwritingScreen({
     setActiveDraft(fresh)
     setSaveState('saved')
     await loadMemos(fresh.id)
+    setOpenSheet(null)
   }
 
   const handleSelectDraft = async (draftId: string) => {
@@ -239,24 +272,34 @@ export function SongwritingScreen({
     if (!target) return
     setActiveDraft(target)
     engineRef.current?.setBpm(clampBpm(target.bpm ?? DEFAULT_BPM))
+    const sig: TimeSignature =
+      target.timeSignature === '3/4' || target.timeSignature === '6/8'
+        ? target.timeSignature
+        : '4/4'
+    engineRef.current?.setBeatsPerBar(beatsForSignature(sig))
     await loadMemos(target.id)
+    setOpenSheet(null)
   }
 
-  const handleDeleteDraft = async () => {
-    if (!activeDraft) return
-    const targetId = activeDraft.id
+  const handleDeleteDraft = async (draftId?: string) => {
+    const targetId = draftId ?? activeDraft?.id
+    if (!targetId) return
     await deleteDraftWithMemos(targetId)
-    revokeAllMemoUrls()
     const remaining = drafts.filter((d) => d.id !== targetId)
-    if (remaining.length > 0) {
-      setDrafts(remaining)
-      setActiveDraft(remaining[0])
-      await loadMemos(remaining[0].id)
+    if (targetId === activeDraft?.id) {
+      revokeAllMemoUrls()
+      if (remaining.length > 0) {
+        setDrafts(remaining)
+        setActiveDraft(remaining[0])
+        await loadMemos(remaining[0].id)
+      } else {
+        const fresh = await saveDraft(createBlankDraft('Untitled draft'))
+        setDrafts([fresh])
+        setActiveDraft(fresh)
+        setMemos([])
+      }
     } else {
-      const fresh = await saveDraft(createBlankDraft('Untitled Draft'))
-      setDrafts([fresh])
-      setActiveDraft(fresh)
-      setMemos([])
+      setDrafts(remaining)
     }
   }
 
@@ -279,15 +322,15 @@ export function SongwritingScreen({
   }
 
   const handleOpenRhymeAtCursor = () => {
-    setShowRhymeHelper(true)
-    if (!activeDraft) return
-    const el = lyricsRef.current
-    if (!el) return
-    const found = extractWordAtSelection(activeDraft.lyrics, el.selectionStart, el.selectionEnd)
-    if (found) {
-      setActiveWordRange(found)
-      setRhymeQuery(found.word)
+    if (activeDraft && lyricsRef.current) {
+      const el = lyricsRef.current
+      const found = extractWordAtSelection(activeDraft.lyrics, el.selectionStart, el.selectionEnd)
+      if (found) {
+        setActiveWordRange(found)
+        setRhymeQuery(found.word)
+      }
     }
+    setOpenSheet('rhymes')
   }
 
   const handleApplyRhymeWord = (word: string) => {
@@ -408,437 +451,725 @@ export function SongwritingScreen({
     await deleteVoiceMemo(memoId)
   }
 
-  const flowAnalysis = useMemo(() => {
-    if (!activeDraft || !showFlowCheck) return null
-    const sylFeedback = SyllableAnalyzer.analyze(activeDraft.lyrics)
-    const combined = ClicheDetector.combineWithSyllables(activeDraft.lyrics, sylFeedback)
-    const lineInfo = SyllableAnalyzer.analyzeLines(activeDraft.lyrics)
-    return { combined, lineInfo, lines: activeDraft.lyrics.split('\n') }
-  }, [activeDraft, showFlowCheck])
+  // Live lightweight flow check status
+  const liveFlow = useMemo(() => {
+    const lyrics = activeDraft?.lyrics ?? ''
+    if (!lyrics.trim()) {
+      return {
+        outlierCount: 0,
+        clicheCount: 0,
+        hasContent: false,
+        combined: null,
+        lineInfo: new Map(),
+        lines: [] as string[],
+      }
+    }
+    const sylFeedback = SyllableAnalyzer.analyze(lyrics)
+    const combined = ClicheDetector.combineWithSyllables(lyrics, sylFeedback)
+    const lineInfo = SyllableAnalyzer.analyzeLines(lyrics)
+    let outlierCount = 0
+    for (const info of lineInfo.values()) {
+      if (info.isOutlier) outlierCount += 1
+    }
+    return {
+      outlierCount,
+      clicheCount: combined.clicheHits.length,
+      hasContent: true,
+      combined,
+      lineInfo,
+      lines: lyrics.split('\n'),
+    }
+  }, [activeDraft?.lyrics])
 
   const rhymeSuggestions = useMemo(() => RhymeHelper.lookup(rhymeQuery), [rhymeQuery])
 
   if (loading || !activeDraft) {
     return (
-      <section className="rounded-xl border border-line bg-ink-elevated p-6 text-sm text-text-muted">
+      <div className="py-8 text-center text-sm text-text-muted">
         Loading songwriting studio…
-      </section>
+      </div>
     )
   }
 
   const bpm = clampBpm(activeDraft.bpm ?? DEFAULT_BPM)
+  const displayDraftTitle = activeDraft.title.trim() || 'Untitled draft'
 
   return (
-    <div className="space-y-4">
-      {/* Draft toolbar */}
-      <section className="rounded-xl border border-line bg-ink-elevated p-4 space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="Select draft"
-            value={activeDraft.id}
-            onChange={(e) => void handleSelectDraft(e.target.value)}
-            className="studio-input flex-1 min-w-[160px] text-xs py-2"
-          >
-            {drafts.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.title || 'Untitled Draft'}
-              </option>
-            ))}
-          </select>
+    <div className="space-y-3.5">
+      {/* Compact 2-row pill toolbar at the very top */}
+      <div className="space-y-2">
+        <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
-            onClick={() => void handleCreateDraft()}
-            className="studio-btn-outline text-xs py-2 px-3"
+            onClick={() => setOpenSheet('drafts')}
+            className="flex items-center justify-between gap-2 rounded-full border border-line bg-ink-elevated px-3.5 py-2 text-xs font-medium text-text hover:border-amber transition-colors cursor-pointer"
           >
-            <Plus className="h-3.5 w-3.5 text-amber" />
-            New
+            <span className="flex items-center gap-1.5 min-w-0">
+              <FileText className="h-3.5 w-3.5 text-amber shrink-0" />
+              <span className="truncate">{displayDraftTitle}</span>
+            </span>
+            <ChevronDown className="h-3.5 w-3.5 text-text-muted shrink-0" />
           </button>
+
           <button
             type="button"
-            onClick={() => void handleDeleteDraft()}
-            className="studio-btn-outline text-xs py-2 px-2.5 text-danger"
-            aria-label="Delete draft"
+            onClick={() => setOpenSheet('boneyard')}
+            className="flex items-center justify-center gap-1.5 rounded-full border border-line bg-ink-elevated px-3.5 py-2 text-xs font-medium text-text hover:border-amber transition-colors cursor-pointer"
           >
-            <Trash2 className="h-3.5 w-3.5" />
+            <Archive className="h-3.5 w-3.5 text-text-muted shrink-0" />
+            <span>Boneyard</span>
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
-          <input
-            type="text"
-            aria-label="Draft title"
-            value={activeDraft.title}
-            onChange={(e) => updateActiveDraft({ title: e.target.value })}
-            placeholder="Draft title…"
-            className="studio-input font-display text-base font-semibold py-2"
-          />
-          <span
-            className="shrink-0 text-[11px] font-medium text-text-muted w-14 text-right"
-            aria-live="polite"
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setOpenSheet('memos')}
+            className="flex items-center justify-center gap-1.5 rounded-full border border-line bg-ink-elevated px-3.5 py-2 text-xs font-medium text-text hover:border-amber transition-colors cursor-pointer"
           >
-            {saveState === 'saving' ? 'Saving…' : saveState === 'saved' ? 'Saved' : ''}
-          </span>
-        </div>
+            <Mic className={`h-3.5 w-3.5 shrink-0 ${recording ? 'text-danger' : 'text-mint'}`} />
+            <span>Memos{memos.length > 0 ? ` (${memos.length})` : ''}</span>
+          </button>
 
-        {/* One-tap Suno structure tags */}
-        <div className="flex flex-wrap gap-1.5">
-          {SUNO_QUICK_TAGS.map((tag) => (
+          <button
+            type="button"
+            onClick={handleOpenRhymeAtCursor}
+            className="flex items-center justify-center gap-1.5 rounded-full border border-line bg-ink-elevated px-3.5 py-2 text-xs font-medium text-text hover:border-mint transition-colors cursor-pointer"
+          >
+            <BookOpen className="h-3.5 w-3.5 text-amber shrink-0" />
+            <span>Rhymes</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Sleek compact Metronome card */}
+      <section className="rounded-xl border border-line bg-ink-elevated p-3 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
             <button
-              key={tag}
               type="button"
-              onClick={() => handleInsertTag(tag)}
-              className="rounded-md border border-line bg-ink-soft px-2 py-1 text-[11px] font-mono text-text-muted hover:text-text hover:border-amber transition-colors cursor-pointer"
+              aria-label={metroRunning ? 'Stop metronome' : 'Start metronome'}
+              onClick={() => void handleToggleMetronome()}
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors cursor-pointer ${
+                metroRunning
+                  ? 'bg-danger text-ink'
+                  : 'bg-amber text-ink'
+              }`}
             >
-              {tag}
+              {metroRunning ? (
+                <Pause className="h-3.5 w-3.5 fill-current" />
+              ) : (
+                <Play className="h-3.5 w-3.5 fill-current ml-0.5" />
+              )}
             </button>
-          ))}
-        </div>
 
-        <textarea
-          ref={lyricsRef}
-          aria-label="Draft lyrics"
-          rows={10}
-          value={activeDraft.lyrics}
-          onChange={(e) => updateActiveDraft({ lyrics: e.target.value })}
-          placeholder="Write your verses, hooks, and ad-libs here…"
-          className="studio-input font-mono text-xs leading-relaxed"
-        />
-
-        {/* Tool toggles */}
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            aria-pressed={showFlowCheck}
-            onClick={() => setShowFlowCheck((v) => !v)}
-            className={`studio-btn-outline text-xs py-1.5 px-3 ${
-              showFlowCheck ? 'border-amber text-amber' : ''
-            }`}
-          >
-            <Activity className="h-3.5 w-3.5" />
-            Flow Check
-          </button>
-          <button
-            type="button"
-            aria-pressed={showRhymeHelper}
-            onClick={() => {
-              if (!showRhymeHelper) {
-                handleOpenRhymeAtCursor()
-              } else {
-                setShowRhymeHelper(false)
-              }
-            }}
-            className={`studio-btn-outline text-xs py-1.5 px-3 ${
-              showRhymeHelper ? 'border-mint text-mint' : ''
-            }`}
-          >
-            <BookOpen className="h-3.5 w-3.5" />
-            Rhyme Helper
-          </button>
-          <button
-            type="button"
-            aria-pressed={showBoneyard}
-            onClick={() => setShowBoneyard((v) => !v)}
-            className={`studio-btn-outline text-xs py-1.5 px-3 ${
-              showBoneyard ? 'border-amber-dim text-text' : ''
-            }`}
-          >
-            <Archive className="h-3.5 w-3.5" />
-            Boneyard
-          </button>
-        </div>
-      </section>
-
-      {/* Flow Check */}
-      {showFlowCheck && flowAnalysis && (
-        <section className="rounded-xl border border-line bg-ink-elevated p-4 space-y-3">
-          <h3 className="font-display text-base font-semibold text-text">Flow Check</h3>
-          {flowAnalysis.combined.clicheHits.length > 0 && (
-            <div className="rounded-lg border border-danger/40 bg-danger/10 p-3 space-y-1">
-              <p className="text-xs font-semibold text-danger">
-                Cliché alerts ({flowAnalysis.combined.clicheHits.length})
-              </p>
-              {flowAnalysis.combined.clicheHits.slice(0, 6).map((hit, idx) => (
-                <p key={`${hit.term}-${hit.lineIndex}-${idx}`} className="text-[11px] text-text">
-                  Line {hit.lineIndex}: <span className="font-mono text-danger">{hit.term}</span> (
-                  {hit.familyLabel})
-                </p>
+            <div className="flex items-center gap-1" aria-hidden="true">
+              {[0, 1, 2, 3].map((beat) => (
+                <span
+                  key={beat}
+                  className={`h-2 w-2 rounded-full transition-colors ${
+                    metroRunning && currentBeat % 4 === beat
+                      ? beat === 0
+                        ? 'bg-amber'
+                        : 'bg-mint'
+                      : 'bg-line'
+                  }`}
+                />
               ))}
             </div>
-          )}
 
-          {flowAnalysis.combined.syllableNotes.length > 0 && (
-            <ul className="space-y-1 text-[11px] text-amber">
-              {flowAnalysis.combined.syllableNotes.map((note, idx) => (
-                <li key={idx}>• {note}</li>
-              ))}
-            </ul>
-          )}
-
-          <div className="space-y-1 font-mono text-xs">
-            {flowAnalysis.lines.map((line, idx) => {
-              const info = flowAnalysis.lineInfo.get(idx)
-              if (!line.trim()) return null
-              return (
-                <div
-                  key={idx}
-                  className="flex items-start justify-between gap-3 border-b border-line/40 py-1"
-                >
-                  <span className="text-text-muted break-words">{line}</span>
-                  {info && (
-                    <span
-                      className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                        info.isOutlier
-                          ? 'bg-danger/20 text-danger'
-                          : 'bg-ink-soft text-mint'
-                      }`}
-                    >
-                      {info.syllables} syl
-                    </span>
-                  )}
-                </div>
-              )
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* Rhyme Helper */}
-      {showRhymeHelper && (
-        <section className="rounded-xl border border-line bg-ink-elevated p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="font-display text-base font-semibold text-text">Rhyme Helper</h3>
-            <span className="text-[11px] text-text-muted">
-              {activeWordRange ? `Replacing “${activeWordRange.word}”` : 'Tap a word to copy'}
+            <span className="font-mono text-sm font-semibold text-text tabular-nums ml-1">
+              {bpm} BPM
             </span>
           </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              aria-label="Decrease BPM"
+              onClick={() => handleBpmChange(bpm - 1)}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-line bg-ink-soft text-text hover:border-amber cursor-pointer"
+            >
+              <Minus className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Increase BPM"
+              onClick={() => handleBpmChange(bpm + 1)}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-line bg-ink-soft text-text hover:border-amber cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleTapTempo}
+              className="rounded-full bg-amber px-2.5 py-1 text-xs font-semibold text-ink hover:brightness-105 cursor-pointer"
+            >
+              Tap
+            </button>
+            <select
+              aria-label="Time signature"
+              value={activeTimeSig}
+              onChange={(e) => handleTimeSignatureChange(e.target.value as TimeSignature)}
+              className="rounded-full border border-line bg-ink-soft px-2 py-1 text-xs font-mono text-text focus:outline-none focus:border-amber cursor-pointer"
+            >
+              <option value="4/4">4/4</option>
+              <option value="3/4">3/4</option>
+              <option value="6/8">6/8</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <span className="text-[11px] font-medium text-text-muted shrink-0">Tempo</span>
           <input
-            type="text"
-            aria-label="Rhyme lookup word"
-            value={rhymeQuery}
-            onChange={(e) => {
-              setRhymeQuery(e.target.value)
-              setActiveWordRange(null)
-            }}
-            placeholder="Type a word (e.g., night, fire, rain)…"
-            className="studio-input text-xs"
+            type="range"
+            aria-label="Tempo BPM"
+            min={MIN_BPM}
+            max={MAX_BPM}
+            value={bpm}
+            onChange={(e) => handleBpmChange(Number(e.target.value))}
+            className="flex-1 accent-amber"
           />
+          <span className="text-[10px] font-mono text-text-muted shrink-0 w-10 text-right">
+            {saveState === 'saving' ? 'Saving' : saveState === 'saved' ? 'Saved' : ''}
+          </span>
+        </div>
+      </section>
 
-          {!rhymeQuery.trim() ? (
-            <p className="text-xs text-text-muted">
-              Enter a word or place your cursor on a lyric word and press Rhyme Helper.
-            </p>
-          ) : rhymeSuggestions.isEmpty ? (
-            <p className="text-xs text-text-muted">
-              No offline suggestions found for “{rhymeSuggestions.query}”.
-            </p>
+      {/* Working title & Target genre / mood */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div className="space-y-1">
+          <label htmlFor="write-title" className="block text-[11px] font-medium text-text-muted">
+            Working title
+          </label>
+          <input
+            id="write-title"
+            type="text"
+            aria-label="Working title"
+            value={activeDraft.title}
+            onChange={(e) => updateActiveDraft({ title: e.target.value })}
+            placeholder="Untitled draft"
+            className="studio-input font-display text-sm font-semibold py-2"
+          />
+        </div>
+        <div className="space-y-1">
+          <label htmlFor="write-genre-mood" className="block text-[11px] font-medium text-text-muted">
+            Target genre / mood
+          </label>
+          <input
+            id="write-genre-mood"
+            type="text"
+            aria-label="Target genre / mood"
+            value={activeDraft.targetGenreMood ?? ''}
+            onChange={(e) => updateActiveDraft({ targetGenreMood: e.target.value })}
+            placeholder="e.g., indie rock, late-night bittersweet"
+            className="studio-input text-xs py-2"
+          />
+        </div>
+      </div>
+
+      {/* Single horizontally scrollable row of amber-outlined Suno structure tags */}
+      <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+        {SUNO_QUICK_TAGS.map((tag) => (
+          <button
+            key={tag}
+            type="button"
+            onClick={() => handleInsertTag(tag)}
+            className="shrink-0 whitespace-nowrap rounded-full border border-amber/55 bg-ink-elevated px-3 py-1 text-xs font-mono text-amber hover:bg-amber/15 transition-colors cursor-pointer"
+          >
+            {tag}
+          </button>
+        ))}
+      </div>
+
+      {/* Slim inline Flow check status bar directly above lyrics editor */}
+      <div className="flex items-center justify-between gap-2 rounded-lg border border-line bg-ink-elevated px-3 py-1.5">
+        <div className="flex items-center gap-1.5 min-w-0 text-xs">
+          {!liveFlow.hasContent ? (
+            <span className="text-text-muted truncate">Start writing to check syllable flow</span>
+          ) : liveFlow.outlierCount === 0 && liveFlow.clicheCount === 0 ? (
+            <>
+              <Check className="h-3.5 w-3.5 text-mint shrink-0" />
+              <span className="text-mint truncate">
+                Syllable flow looks even across sections
+              </span>
+            </>
           ) : (
-            <div className="space-y-3">
-              {rhymeSuggestions.perfectRhymes.length > 0 && (
-                <div>
-                  <p className="text-[11px] font-semibold text-mint mb-1.5">Perfect Rhymes</p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {rhymeSuggestions.perfectRhymes.map((w) => (
-                      <button
-                        key={w}
-                        type="button"
-                        onClick={() => handleApplyRhymeWord(w)}
-                        className="rounded-md border border-mint/30 bg-mint/10 px-2 py-1 text-xs text-mint hover:bg-mint/20 cursor-pointer"
-                      >
-                        {w}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
+            <>
+              <Activity className="h-3.5 w-3.5 text-amber shrink-0" />
+              <span className="text-amber truncate">
+                {[
+                  liveFlow.outlierCount > 0
+                    ? `${liveFlow.outlierCount} outlier line${liveFlow.outlierCount === 1 ? '' : 's'}`
+                    : '',
+                  liveFlow.clicheCount > 0
+                    ? `${liveFlow.clicheCount} cliché hit${liveFlow.clicheCount === 1 ? '' : 's'}`
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            </>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={() => setOpenSheet('flow')}
+          className="shrink-0 rounded-full border border-line bg-ink-soft px-2.5 py-1 text-[11px] font-medium text-text hover:border-amber transition-colors cursor-pointer"
+        >
+          Flow check
+        </button>
+      </div>
 
-              {rhymeSuggestions.slantRhymes.length > 0 && (
-                <div>
-                  <p className="text-[11px] font-semibold text-amber mb-1.5">Slant Rhymes</p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {rhymeSuggestions.slantRhymes.map((w) => (
-                      <button
-                        key={w}
-                        type="button"
-                        onClick={() => handleApplyRhymeWord(w)}
-                        className="rounded-md border border-amber/30 bg-amber/10 px-2 py-1 text-xs text-amber hover:bg-amber/20 cursor-pointer"
-                      >
-                        {w}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
+      {/* Lyrics editor */}
+      <textarea
+        ref={lyricsRef}
+        aria-label="Draft lyrics"
+        rows={10}
+        value={activeDraft.lyrics}
+        onChange={(e) => updateActiveDraft({ lyrics: e.target.value })}
+        placeholder="[Verse 1]&#10;Write your verses, hooks, and ad-libs here…"
+        className="studio-input font-mono text-xs leading-relaxed"
+      />
 
-              {Object.entries(rhymeSuggestions.synonymsBySyllables).length > 0 && (
-                <div className="space-y-1.5">
-                  <p className="text-[11px] font-semibold text-text-muted">
-                    Synonyms by Syllables
-                  </p>
-                  {Object.entries(rhymeSuggestions.synonymsBySyllables).map(([syl, words]) => (
-                    <div key={syl} className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[10px] font-mono text-text-muted w-10">
-                        {syl} syl:
-                      </span>
-                      {words.map((w) => (
-                        <button
-                          key={w}
-                          type="button"
-                          onClick={() => handleApplyRhymeWord(w)}
-                          className="rounded-md border border-line bg-ink-soft px-2 py-0.5 text-xs text-text hover:border-amber cursor-pointer"
-                        >
-                          {w}
-                        </button>
-                      ))}
+      {/* Send to Tagline Pipeline card */}
+      <section className="rounded-xl border border-line bg-ink-elevated p-4 space-y-2.5">
+        <div>
+          <h3 className="text-sm font-semibold text-text">
+            Send to Tagline Pipeline ({bpm} BPM carried over)
+          </h3>
+          <p className="text-xs text-text-muted mt-0.5">
+            Pre-fills Lyric Rescue with this draft&apos;s lyrics, title, target genre/mood, and
+            metronome BPM.
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={!onSendToRescue || !activeDraft.lyrics.trim()}
+          onClick={() =>
+            onSendToRescue?.({
+              title: activeDraft.title,
+              lyrics: activeDraft.lyrics,
+              targetGenreMood: activeDraft.targetGenreMood,
+              bpm,
+            })
+          }
+          className="studio-btn-primary w-full text-xs py-2.5"
+        >
+          <Wand2 className="h-3.5 w-3.5" />
+          Send to Lyric Rescue
+        </button>
+      </section>
+
+      {/* Draft Switcher Sheet */}
+      {openSheet === 'drafts' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Drafts"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setOpenSheet(null)
+          }}
+        >
+          <div className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-line bg-ink-elevated p-4 max-h-[80dvh] flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-lg font-semibold text-text">Drafts</h2>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleCreateDraft()}
+                  className="studio-btn-primary text-xs py-1.5 px-3"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  New draft
+                </button>
+                <button
+                  type="button"
+                  aria-label="Close drafts"
+                  onClick={() => setOpenSheet(null)}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-line text-text-muted hover:text-text cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <ul className="space-y-1.5 overflow-y-auto">
+              {drafts.map((d) => {
+                const isCurrent = d.id === activeDraft.id
+                return (
+                  <li
+                    key={d.id}
+                    className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 ${
+                      isCurrent
+                        ? 'border-mint/50 bg-mint/10'
+                        : 'border-line bg-ink-soft'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => void handleSelectDraft(d.id)}
+                      className="flex-1 min-w-0 text-left cursor-pointer"
+                    >
+                      <div className="text-sm font-medium text-text truncate">
+                        {d.title || 'Untitled draft'}
+                      </div>
+                      <div className="text-[11px] text-text-muted">
+                        {d.bpm ? `${d.bpm} BPM · ` : ''}
+                        {new Date(d.updatedAt).toLocaleDateString()}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Delete ${d.title || 'Untitled draft'}`}
+                      onClick={() => void handleDeleteDraft(d.id)}
+                      className="p-1.5 text-text-muted hover:text-danger cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        </div>
+      )}
+
+      {/* Boneyard Modal/Sheet */}
+      {openSheet === 'boneyard' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Boneyard"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setOpenSheet(null)
+          }}
+        >
+          <div className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-line bg-ink-elevated p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-lg font-semibold text-text">Boneyard</h2>
+                <p className="text-xs text-text-muted">
+                  Spare lines and cut hooks saved with this draft.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close Boneyard"
+                onClick={() => setOpenSheet(null)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-line text-text-muted hover:text-text cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <AutoGrowTextarea
+              aria-label="Boneyard scratchpad"
+              minRows={5}
+              value={activeDraft.boneyard ?? ''}
+              onChange={(e) => updateActiveDraft({ boneyard: e.target.value })}
+              placeholder="Drop spare lines here…"
+              className="text-xs font-mono"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Voice Memos Modal/Sheet */}
+      {openSheet === 'memos' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Voice Memos"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setOpenSheet(null)
+          }}
+        >
+          <div className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-line bg-ink-elevated p-4 max-h-[80dvh] flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-lg font-semibold text-text">Voice Memos</h2>
+                <p className="text-xs text-text-muted">Saved locally with this draft.</p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close Voice Memos"
+                onClick={() => setOpenSheet(null)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-line text-text-muted hover:text-text cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {recording ? (
+              <button
+                type="button"
+                onClick={stopRecording}
+                className="studio-btn-outline border-danger text-danger text-xs w-full"
+              >
+                <Square className="h-3.5 w-3.5 fill-current" />
+                Stop recording ({formatDurationMs(recordElapsedMs)})
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void startRecording()}
+                className="studio-btn-primary text-xs w-full"
+              >
+                <Mic className="h-3.5 w-3.5" />
+                Record Memo
+              </button>
+            )}
+
+            {recordError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger"
+              >
+                {recordError}
+              </div>
+            )}
+
+            <div className="overflow-y-auto space-y-2">
+              {memos.length === 0 ? (
+                <p className="text-xs text-text-muted text-center py-3">
+                  No voice memos recorded for this draft yet.
+                </p>
+              ) : (
+                memos.map((memo) => (
+                  <div
+                    key={memo.id}
+                    className="rounded-lg border border-line bg-ink-soft p-3 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-medium text-text">{memo.title}</p>
+                        <p className="text-[10px] text-text-muted">
+                          {formatDurationMs(memo.durationMs)} · {memo.mimeType}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteMemo(memo.id)}
+                        aria-label={`Delete ${memo.title}`}
+                        className="p-1.5 text-danger hover:opacity-80 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
-                  ))}
-                </div>
+                    {memoUrls[memo.id] && (
+                      <audio controls src={memoUrls[memo.id]} className="w-full h-9" />
+                    )}
+                  </div>
+                ))
               )}
             </div>
-          )}
-        </section>
+          </div>
+        </div>
       )}
 
-      {/* Boneyard Scratchpad */}
-      {showBoneyard && (
-        <section className="rounded-xl border border-line bg-ink-elevated p-4 space-y-2">
-          <h3 className="font-display text-base font-semibold text-text">Boneyard</h3>
-          <p className="text-[11px] text-text-muted">
-            Spare lines, cut hooks, and stray imagery saved with this draft.
-          </p>
-          <AutoGrowTextarea
-            aria-label="Boneyard scratchpad"
-            minRows={3}
-            value={activeDraft.boneyard ?? ''}
-            onChange={(e) => updateActiveDraft({ boneyard: e.target.value })}
-            placeholder="Drop spare lines here…"
-            className="text-xs font-mono"
-          />
-        </section>
-      )}
-
-      {/* Metronome & Tap Tempo */}
-      <section className="rounded-xl border border-line bg-ink-elevated p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="font-display text-base font-semibold text-text">Metronome</h3>
-          <div className="flex items-center gap-1.5" aria-hidden="true">
-            {[0, 1, 2, 3].map((beat) => (
-              <span
-                key={beat}
-                className={`h-2.5 w-2.5 rounded-full transition-colors ${
-                  metroRunning && currentBeat === beat
-                    ? beat === 0
-                      ? 'bg-amber'
-                      : 'bg-mint'
-                    : 'bg-line'
-                }`}
-              />
-            ))}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void handleToggleMetronome()}
-            className={metroRunning ? 'studio-btn-outline text-xs' : 'studio-btn-primary text-xs'}
-          >
-            {metroRunning ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-            {metroRunning ? 'Stop' : 'Start'}
-          </button>
-          <button
-            type="button"
-            onClick={handleTapTempo}
-            className="studio-btn-outline text-xs"
-          >
-            Tap Tempo
-          </button>
-          <div className="flex items-center gap-2 flex-1 min-w-[140px]">
-            <input
-              type="range"
-              aria-label="Tempo BPM"
-              min={MIN_BPM}
-              max={MAX_BPM}
-              value={bpm}
-              onChange={(e) => handleBpmChange(Number(e.target.value))}
-              className="flex-1 accent-amber"
-            />
-            <span className="font-mono text-xs text-text w-14 text-right">{bpm} BPM</span>
-          </div>
-        </div>
-      </section>
-
-      {/* Voice Memos */}
-      <section className="rounded-xl border border-line bg-ink-elevated p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h3 className="font-display text-base font-semibold text-text">Voice Memos</h3>
-            <p className="text-[11px] text-text-muted">
-              Saved locally with this draft in IndexedDB.
-            </p>
-          </div>
-          {recording ? (
-            <button
-              type="button"
-              onClick={stopRecording}
-              className="studio-btn-outline border-danger text-danger text-xs"
-            >
-              <Square className="h-3.5 w-3.5 fill-current" />
-              Stop ({formatDurationMs(recordElapsedMs)})
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void startRecording()}
-              className="studio-btn-primary text-xs"
-            >
-              <Mic className="h-3.5 w-3.5" />
-              Record Memo
-            </button>
-          )}
-        </div>
-
-        {recordError && (
-          <div
-            role="alert"
-            className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger"
-          >
-            {recordError}
-          </div>
-        )}
-
-        {memos.length === 0 ? (
-          <p className="text-xs text-text-muted">No voice memos recorded for this draft yet.</p>
-        ) : (
-          <ul className="space-y-2">
-            {memos.map((memo) => (
-              <li
-                key={memo.id}
-                className="rounded-lg border border-line bg-ink-soft p-3 space-y-2"
+      {/* Rhyme Helper Modal/Sheet */}
+      {openSheet === 'rhymes' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Rhyme Helper"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setOpenSheet(null)
+          }}
+        >
+          <div className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-line bg-ink-elevated p-4 max-h-[80dvh] flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-lg font-semibold text-text">Rhyme Helper</h2>
+                <p className="text-[11px] text-text-muted">
+                  {activeWordRange ? `Replacing “${activeWordRange.word}”` : 'Tap a word to copy'}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close Rhyme Helper"
+                onClick={() => setOpenSheet(null)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-line text-text-muted hover:text-text cursor-pointer"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-medium text-text">{memo.title}</p>
-                    <p className="text-[10px] text-text-muted">
-                      {formatDurationMs(memo.durationMs)} · {memo.mimeType}
-                    </p>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <input
+              type="text"
+              aria-label="Rhyme lookup word"
+              value={rhymeQuery}
+              onChange={(e) => {
+                setRhymeQuery(e.target.value)
+                setActiveWordRange(null)
+              }}
+              placeholder="Type a word (e.g., night, fire, rain)…"
+              className="studio-input text-xs"
+            />
+
+            <div className="overflow-y-auto space-y-3">
+              {!rhymeQuery.trim() ? (
+                <p className="text-xs text-text-muted">
+                  Enter a word or place your cursor on a lyric word and tap Rhymes.
+                </p>
+              ) : rhymeSuggestions.isEmpty ? (
+                <p className="text-xs text-text-muted">
+                  No offline suggestions found for “{rhymeSuggestions.query}”.
+                </p>
+              ) : (
+                <>
+                  {rhymeSuggestions.perfectRhymes.length > 0 && (
+                    <div>
+                      <p className="text-[11px] font-semibold text-mint mb-1.5">Perfect Rhymes</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {rhymeSuggestions.perfectRhymes.map((w) => (
+                          <button
+                            key={w}
+                            type="button"
+                            onClick={() => handleApplyRhymeWord(w)}
+                            className="rounded-md border border-mint/30 bg-mint/10 px-2 py-1 text-xs text-mint hover:bg-mint/20 cursor-pointer"
+                          >
+                            {w}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {rhymeSuggestions.slantRhymes.length > 0 && (
+                    <div>
+                      <p className="text-[11px] font-semibold text-amber mb-1.5">Slant Rhymes</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {rhymeSuggestions.slantRhymes.map((w) => (
+                          <button
+                            key={w}
+                            type="button"
+                            onClick={() => handleApplyRhymeWord(w)}
+                            className="rounded-md border border-amber/30 bg-amber/10 px-2 py-1 text-xs text-amber hover:bg-amber/20 cursor-pointer"
+                          >
+                            {w}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {Object.entries(rhymeSuggestions.synonymsBySyllables).length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-semibold text-text-muted">
+                        Synonyms by Syllables
+                      </p>
+                      {Object.entries(rhymeSuggestions.synonymsBySyllables).map(([syl, words]) => (
+                        <div key={syl} className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] font-mono text-text-muted w-10">
+                            {syl} syl:
+                          </span>
+                          {words.map((w) => (
+                            <button
+                              key={w}
+                              type="button"
+                              onClick={() => handleApplyRhymeWord(w)}
+                              className="rounded-md border border-line bg-ink-soft px-2 py-0.5 text-xs text-text hover:border-amber cursor-pointer"
+                            >
+                              {w}
+                            </button>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Flow Check Modal/Sheet */}
+      {openSheet === 'flow' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Flow Check"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setOpenSheet(null)
+          }}
+        >
+          <div className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl border border-line bg-ink-elevated p-4 max-h-[82dvh] flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-lg font-semibold text-text">Flow Check</h2>
+              <button
+                type="button"
+                aria-label="Close Flow Check"
+                onClick={() => setOpenSheet(null)}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-line text-text-muted hover:text-text cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="overflow-y-auto space-y-3">
+              {!liveFlow.combined ? (
+                <p className="text-xs text-text-muted">Write a few lines first to run Flow Check.</p>
+              ) : (
+                <>
+                  {liveFlow.combined.clicheHits.length > 0 && (
+                    <div className="rounded-lg border border-danger/40 bg-danger/10 p-3 space-y-1">
+                      <p className="text-xs font-semibold text-danger">
+                        Cliché alerts ({liveFlow.combined.clicheHits.length})
+                      </p>
+                      {liveFlow.combined.clicheHits.slice(0, 6).map((hit, idx) => (
+                        <p key={`${hit.term}-${hit.lineIndex}-${idx}`} className="text-[11px] text-text">
+                          Line {hit.lineIndex}: <span className="font-mono text-danger">{hit.term}</span> (
+                          {hit.familyLabel})
+                        </p>
+                      ))}
+                    </div>
+                  )}
+
+                  {liveFlow.combined.syllableNotes.length > 0 && (
+                    <ul className="space-y-1 text-[11px] text-amber">
+                      {liveFlow.combined.syllableNotes.map((note, idx) => (
+                        <li key={idx}>• {note}</li>
+                      ))}
+                    </ul>
+                  )}
+
+                  <div className="space-y-1 font-mono text-xs">
+                    {liveFlow.lines.map((line, idx) => {
+                      const info = liveFlow.lineInfo.get(idx)
+                      if (!line.trim()) return null
+                      return (
+                        <div
+                          key={idx}
+                          className="flex items-start justify-between gap-3 border-b border-line/40 py-1"
+                        >
+                          <span className="text-text-muted break-words">{line}</span>
+                          {info && (
+                            <span
+                              className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                info.isOutlier
+                                  ? 'bg-danger/20 text-danger'
+                                  : 'bg-ink-soft text-mint'
+                              }`}
+                            >
+                              {info.syllables} syl
+                            </span>
+                          )}
+                        </div>
+                      )
+                    })}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteMemo(memo.id)}
-                    aria-label={`Delete ${memo.title}`}
-                    className="studio-btn-outline text-xs py-1 px-2 text-danger"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-                {memoUrls[memo.id] && (
-                  <audio controls src={memoUrls[memo.id]} className="w-full h-9" />
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

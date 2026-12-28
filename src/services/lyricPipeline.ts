@@ -1430,6 +1430,7 @@ ${lyrics}`,
   async sendChat(params: {
     result: GenerationResult
     message: string
+    takesContext?: string
     onToken?: TokenCallback
     cancelToken?: PipelineCancellationToken
     model?: string
@@ -1444,6 +1445,7 @@ ${lyrics}`,
       params.result.sunoFeedback?.trim()
         ? `SUNO FEEDBACK:\n${params.result.sunoFeedback.trim()}`
         : '',
+      params.takesContext?.trim() ? `TAKES & LINKS:\n${params.takesContext.trim()}` : '',
       locksBlock,
     ].filter(Boolean)
 
