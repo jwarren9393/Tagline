@@ -1,0 +1,147 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { db } from '@/db/taglineDb'
+import {
+  createBlankDraft,
+  deleteDraftWithMemos,
+  listDrafts,
+  saveDraft,
+} from '@/services/draftService'
+import { calculateTapTempoBpm, clampBpm } from '@/services/metronome'
+import { RhymeHelper } from '@/services/rhymeHelper'
+import {
+  appendToBoneyard,
+  extractWordAtSelection,
+  insertStructureTag,
+  replaceWordRange,
+} from '@/services/songwritingHelpers'
+import {
+  deleteVoiceMemo,
+  formatDurationMs,
+  listVoiceMemosForDraft,
+  saveVoiceMemo,
+} from '@/services/voiceMemoService'
+
+describe('RhymeHelper', () => {
+  it('returns perfect rhymes, slant rhymes, and syllable-grouped synonyms', () => {
+    const res = RhymeHelper.lookup('night')
+    expect(res.query).toBe('night')
+    expect(res.isEmpty).toBe(false)
+    expect(res.perfectRhymes).toContain('light')
+    expect(res.perfectRhymes).toContain('bright')
+    expect(res.perfectRhymes).not.toContain('night')
+    expect(Object.keys(res.synonymsBySyllables).length).toBeGreaterThan(0)
+  })
+
+  it('handles empty or punctuation-only queries safely', () => {
+    expect(RhymeHelper.lookup('   ').isEmpty).toBe(true)
+    expect(RhymeHelper.lookup('...').isEmpty).toBe(true)
+  })
+
+  it('falls back to suffix matching for unknown words', () => {
+    const res = RhymeHelper.lookup('starlight')
+    expect(res.perfectRhymes).toContain('night')
+  })
+})
+
+describe('songwritingHelpers', () => {
+  it('inserts structure tags cleanly with blank line separation', () => {
+    const out = insertStructureTag(
+      { text: 'First line here', selectionStart: 15, selectionEnd: 15 },
+      '[Chorus]',
+    )
+    expect(out.text).toBe('First line here\n\n[Chorus]\n')
+    expect(out.selectionStart).toBe(out.text.length)
+  })
+
+  it('wraps selected text with () ad-lib tag', () => {
+    const out = insertStructureTag(
+      { text: 'Hold on yeah', selectionStart: 8, selectionEnd: 12 },
+      '()',
+    )
+    expect(out.text).toBe('Hold on (yeah)')
+    expect(out.selectionStart).toBe(out.text.length)
+  })
+
+  it('extracts and replaces the word at cursor', () => {
+    const text = 'Walking through the neon night'
+    const range = extractWordAtSelection(text, 27)
+    expect(range).toEqual({ word: 'night', start: 25, end: 30 })
+    const replaced = replaceWordRange(
+      { text, selectionStart: 27, selectionEnd: 27 },
+      range!.start,
+      range!.end,
+      'rain',
+    )
+    expect(replaced.text).toBe('Walking through the neon rain')
+    expect(replaced.selectionStart).toBe(replaced.text.length)
+  })
+
+  it('appends spare lines to boneyard', () => {
+    expect(appendToBoneyard('', 'Cut hook line')).toBe('Cut hook line')
+    expect(appendToBoneyard('Line one', 'Line two')).toBe('Line one\nLine two')
+  })
+})
+
+describe('metronome & voice memo utilities', () => {
+  it('clamps BPM and calculates tap tempo from intervals', () => {
+    expect(clampBpm(10)).toBe(40)
+    expect(clampBpm(300)).toBe(240)
+    expect(clampBpm(122.6)).toBe(123)
+    expect(calculateTapTempoBpm([1000])).toBeNull()
+    expect(calculateTapTempoBpm([0, 500, 1000, 1500])).toBe(120)
+  })
+
+  it('formats durations as m:ss', () => {
+    expect(formatDurationMs(0)).toBe('0:00')
+    expect(formatDurationMs(65000)).toBe('1:05')
+  })
+})
+
+describe('draft & voice memo Dexie persistence', () => {
+  beforeEach(async () => {
+    await Promise.all([db.drafts.clear(), db.voiceMemos.clear()])
+  })
+
+  it('persists drafts, boneyard edits, and linked voice memos cleanly', async () => {
+    const draft = createBlankDraft('Late Train')
+    await saveDraft({ ...draft, boneyard: 'spare bridge line', bpm: 96 })
+
+    const drafts = await listDrafts()
+    expect(drafts).toHaveLength(1)
+    expect(drafts[0].boneyard).toBe('spare bridge line')
+    expect(drafts[0].bpm).toBe(96)
+
+    const memoBlob = new Blob(['fake-audio-bytes'], { type: 'audio/webm' })
+    await saveVoiceMemo({
+      id: 'memo-1',
+      draftId: draft.id,
+      title: 'Take 1',
+      mimeType: 'audio/webm',
+      durationMs: 4200,
+      blob: memoBlob,
+      createdAt: '2026-12-27T01:00:00.000Z',
+    })
+
+    let memos = await listVoiceMemosForDraft(draft.id)
+    expect(memos).toHaveLength(1)
+    expect(memos[0].title).toBe('Take 1')
+
+    await deleteVoiceMemo('memo-1')
+    memos = await listVoiceMemosForDraft(draft.id)
+    expect(memos).toHaveLength(0)
+
+    await saveVoiceMemo({
+      id: 'memo-2',
+      draftId: draft.id,
+      title: 'Take 2',
+      mimeType: 'audio/webm',
+      durationMs: 3000,
+      blob: memoBlob,
+      createdAt: '2026-12-27T01:05:00.000Z',
+    })
+
+    await deleteDraftWithMemos(draft.id)
+    expect(await listDrafts()).toHaveLength(0)
+    expect(await listVoiceMemosForDraft(draft.id)).toHaveLength(0)
+  })
+})

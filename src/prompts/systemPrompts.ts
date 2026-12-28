@@ -4,7 +4,7 @@ import { kClicheFamilies } from '@/data/clicheFamilies'
  * System prompts and few-shot material for the multi-pass lyric pipeline.
  * Expertise lives here — keep these sharp and updated with Suno practice.
  *
- * Ported verbatim from system_prompts.dart. Do not dilute or shorten.
+ * Core system prompts and few-shot examples. Do not dilute or shorten.
  */
 export const SystemPrompts = {
   get clicheListForPrompt(): string {

@@ -1,6 +1,6 @@
 # AGENTS.md — Tagline PWA
 
-Living document for AI agents working on this repository. **Update `AGENTS.md`, `PROJECT_REFERENCE.md`, and `README.md` at the end of every phase or meaningful change.**
+Living document for AI agents working on this repository. **Update `AGENTS.md`, `PROJECT_REFERENCE.md`, and `README.md` whenever architecture or behavior changes meaningfully.**
 
 ## What this app is
 
@@ -12,24 +12,24 @@ Living document for AI agents working on this repository. **Update `AGENTS.md`, 
 
 ## Repository rules
 
-- **Never commit `_ref/`** (temporary reference files, gitignored until deleted in Phase 4).
 - **Never commit API keys or secrets.**
 - **Prompt fidelity:** Do not dilute or shorten system prompts or few-shot examples. Keep the `promptEval` regression gate green (**good fixture ≥ 85%**, **bad fixture < 65%**).
-- **Always run checks before finishing a phase:**
+- **Accessibility:** Keep `src/themeContrast.test.ts` green (**≥ 4.5:1** contrast for theme token pairs in `src/index.css`).
+- **Always run checks before finishing changes:**
   - `npm test`
   - `npm run lint`
   - `npm run build`
-  - `npx wrangler types` whenever `wrangler.toml` bindings change.
+  - `npm run cf-typegen` whenever `wrangler.toml` bindings change.
 
-## Phased build status
+## Release status
 
 | Phase | Scope | Status |
 |-------|-------|--------|
-| Phase 0 | Deprecate old repo, create `Tagline` repo, PWA + Cloudflare Worker scaffold, initial live deploy | ✅ Complete |
-| Phase 1 | Core craft brain (`systemPrompts`, `clicheFamilies`, `genreTemplates`, `evalFixtures`, analyzers, `promptEval`), Dexie DB + `.tagline.json` backups, NanoGPT SSE client + catalog/settings + studio theme | ✅ Complete |
-| Phase 2 | Multi-pass Generate & Lyric Rescue pipeline (streaming, checkpoint/resume, split-model, line locking), post-generate tools (A/B, Judge, Refine), mobile-first UI & Results power-ups | ✅ Complete |
+| Phase 0 | Repository scaffold, PWA manifest & service worker, Cloudflare Worker with static assets and `/api/health` | ✅ Complete |
+| Phase 1 | Core craft engine (`systemPrompts`, `clicheFamilies`, `genreTemplates`, `evalFixtures`, analyzers, `promptEval`), Dexie DB + `.tagline.json` backups, NanoGPT SSE client + catalog/settings + studio theme | ✅ Complete |
+| Phase 2 | Multi-pass Generate & Lyric Rescue pipeline (streaming, checkpoint/resume, Split-Model routing, line locking), post-generate tools (A/B, Judge, Refine), mobile-first UI & Results power-ups | ✅ Complete |
 | Phase 3 | Worker proxy routes (`/api/dna/musicbrainz`, `/api/dna/deezer`, `/api/dna/genius`) & Inspiration DNA integration | ✅ Complete |
-| Phase 4 | Songwriting Tab (auto-save drafts, flow check, rhymes, boneyard, Web Audio metronome + tap tempo, MediaRecorder voice memos), PWA polish & accessibility contrast tests, cleanup & final standalone doc scrub | ⬜ Next |
+| Phase 4 | Songwriting Studio (auto-save drafts, Flow Check, Rhyme Helper, Boneyard, Web Audio metronome + tap tempo, MediaRecorder voice memos), PWA polish (`UpdateBanner`, install capture, `StorageNudge`, Error Boundaries, keyboard shortcuts), WCAG contrast tests & standalone docs | ✅ Complete |
 
 ## Commands
 

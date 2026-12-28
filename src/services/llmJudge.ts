@@ -35,7 +35,7 @@ export function createLlmJudgeResult(summary: LlmJudgeSummary): LlmJudgeResult {
 
 /**
  * Optional LLM second opinion against the same craft + Suno rubric.
- * Ported faithfully from llm_judge.dart.
+ * Optional LLM rubric judge for finished songs.
  */
 export class LlmJudge {
   private readonly client: NanoGptClient

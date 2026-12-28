@@ -8,7 +8,10 @@ import '@fontsource/source-sans-3/500.css'
 import '@fontsource/source-sans-3/600.css'
 import '@fontsource/source-sans-3/700.css'
 import App from './App'
+import { captureInstallPrompt } from './services/installPrompt'
 import './index.css'
+
+captureInstallPrompt()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

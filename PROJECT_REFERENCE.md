@@ -1,10 +1,10 @@
 # PROJECT_REFERENCE.md — Tagline PWA
 
-> **Purpose:** Technical reference for Tagline — architecture, data model, Worker routes, craft pipeline, tests, and roadmap. Keep synchronized with the codebase.
+> **Purpose:** Technical reference for Tagline — architecture, data model, Worker routes, craft pipeline, songwriting studio, PWA resilience, and tests. Keep synchronized with the codebase.
 >
 > **Agent guide:** [`AGENTS.md`](AGENTS.md) · **User guide:** [`README.md`](README.md)
 >
-> **Last updated:** 2026-12-27 · **Phase:** 3 (Worker Proxy & Inspiration DNA) · **Tests:** 56
+> **Last updated:** 2026-12-27 · **Phase:** 4 (Complete) · **Tests:** 80
 
 ---
 
@@ -22,7 +22,7 @@
 
 ---
 
-## 2. Current architecture (Phase 3)
+## 2. Architecture
 
 ```
 Tagline/
@@ -41,14 +41,15 @@ Tagline/
 │   ├── index.ts                # GET /api/health, stateless /api/nanogpt/* proxy, /api/dna/* proxy routes, 404 on unknown /api/*, ASSETS fallback
 │   └── index.test.ts           # Worker unit tests (10 tests)
 └── src/
-    ├── main.tsx · App.tsx · index.css # Single-shell nav (New Song / Lyric Rescue / Songwriting / Session) + isolated intake states
+    ├── main.tsx · App.tsx · index.css # Install capture, single-shell nav, keyboard shortcuts, ErrorBoundary & PWA polish
     ├── App.test.tsx            # Studio shell, Settings & intake isolation tests (3 tests)
+    ├── themeContrast.test.ts   # WCAG AA (>= 4.5:1) contrast checks for src/index.css tokens (10 tests)
     ├── test/setup.ts           # fake-indexeddb + @testing-library/jest-dom
     ├── types/
     │   ├── tagline.ts          # Song, session, pipeline pass, version, judge, A/B, draft, memo, settings types
     │   └── nanogptCatalog.ts   # Catalog model info, credits, usage windows, runtime stats, filters
     ├── prompts/
-    │   └── systemPrompts.ts    # Verbatim multi-pass songwriting & rescue prompts + few-shot examples
+    │   └── systemPrompts.ts    # Multi-pass songwriting & rescue system prompts + few-shot examples
     ├── data/
     │   ├── clicheFamilies.ts   # 20 classic + AI pastiche cliché families
     │   ├── genreTemplates.ts   # 48 genre templates + mood options + favorite-first sorters
@@ -70,13 +71,20 @@ Tagline/
     │   ├── deezerClient.ts     # Browser client for /api/dna/deezer (BPM, duration, gain) with strict TrackMatch
     │   ├── geniusClient.ts     # Browser client for /api/dna/genius (skipped-safe, ephemeral lyrics scrubbing)
     │   ├── inspirationDnaService.ts # Orchestrates MB/Deezer/Genius enrichment + abstract DNA extraction (no Genius persistence)
-    │   ├── inspirationDnaService.test.ts # DNA clients, TrackMatch, partial fallback & ephemeral Genius tests (5 tests)
+    │   ├── inspirationDnaService.test.ts
     │   ├── diffService.ts      # LCS line diff, unified formatter, section tag extraction & revertSection
     │   ├── versionHistory.ts   # SongVersion snapshot helpers (cap 20, keeps initial + recent 19)
-    │   ├── diffAndVersions.test.ts # Diff, revert & version cap tests (3 tests)
+    │   ├── diffAndVersions.test.ts
     │   ├── llmJudge.ts         # Optional LLM rubric judge + display formatting
     │   ├── lyricPipeline.ts    # Generate & Lyric Rescue multi-pass pipeline, Split-Model, streaming, cancel/resume, A/B, Refine, Chat
-    │   ├── lyricPipeline.test.ts # Pipeline, Split-Model, cancel/resume, locks, A/B & judge tests (8 tests)
+    │   ├── lyricPipeline.test.ts
+    │   ├── rhymeHelper.ts      # Offline perfect/slant rhyme & syllable-grouped synonym helper
+    │   ├── songwritingHelpers.ts # Quick Suno structure tag insertion, word-at-cursor extraction & replacement, boneyard helper
+    │   ├── metronome.ts        # Sample-accurate Web Audio API lookahead scheduler metronome & tap tempo
+    │   ├── voiceMemoService.ts # MediaRecorder MIME selection & Dexie voice memo storage
+    │   ├── draftService.ts     # Draft CRUD + transactional delete with linked voice memos
+    │   ├── songwriting.test.ts # Songwriting helper, metronome, draft & memo Dexie tests (10 tests)
+    │   ├── installPrompt.ts    # Early beforeinstallprompt capture & subscription helpers
     │   ├── craftEngines.test.ts
     │   ├── nanogptClient.ts    # fetch + ReadableStream SSE, AbortController, non-stream fallback
     │   ├── nanogptClient.test.ts
@@ -87,14 +95,20 @@ Tagline/
     │   ├── BrowseModelsSheet.tsx    # Searchable, filterable model picker with favorites & runtime stats
     │   ├── CreditsSheet.tsx         # USD/NANO balances & subscription usage bars
     │   ├── DiffPanel.tsx            # Before/after diff vs Original/Initial/Previous/A-B, Copy Diff, Revert Section
+    │   ├── ErrorBoundary.tsx        # App-level and route/tab-level error boundaries with Try again / Reload
     │   ├── EvalPanel.tsx            # PromptEval score/checks, LLM Judge display, Suno feedback notes
     │   ├── IntakeForms.tsx          # NewSongIntake & RescueIntake forms
     │   ├── LinesAndLocksPanel.tsx   # Per-line syllable pills, cliché highlights & verbatim lock toggles
     │   ├── PipelineProgressCard.tsx # Throttled live SSE preview, Cancel & Resume from failed pass
-    │   └── ResultsWorkspace.tsx     # Editable Lyrics/Style/Exclude/Title, Undo/Redo, versions, share/export, chat
+    │   ├── PwaUpdateHost.tsx        # Prompt-mode service worker update bridge (`virtual:pwa-register/react`)
+    │   ├── ResultsWorkspace.tsx     # Editable Lyrics/Style/Exclude/Title, Undo/Redo, versions, share/export, chat
+    │   ├── StorageNudge.tsx         # Dismissible navigator.storage.persist() prompt once local data exists
+    │   ├── UpdateBanner.tsx         # "Restart now" banner (suppressed while generating or recording)
+    │   └── pwaPolish.test.tsx       # UpdateBanner, install prompt, StorageNudge & ErrorBoundary tests (4 tests)
     └── screens/
-        ├── HistoryScreen.tsx   # Search, filter (All/Pinned/Rescue), open/pin/delete/reuse, import/export
-        └── SettingsScreen.tsx  # API key, Subscription/PAYG toggle, Split-Model Mode, universal backup UI
+        ├── HistoryScreen.tsx        # Search, filter (All/Pinned/Rescue), open/pin/delete/reuse, import/export
+        ├── SettingsScreen.tsx       # API key, Subscription/PAYG toggle, Split-Model Mode, Install Tagline, backups
+        └── SongwritingScreen.tsx    # Drafts, auto-save, Flow Check, Rhyme Helper, Boneyard, Metronome, Voice Memos
 ```
 
 ---
@@ -108,9 +122,9 @@ Tagline/
 - `[assets]`: `directory = "./dist/"`, `not_found_handling = "single-page-application"`, `binding = "ASSETS"`, `run_worker_first = ["/api/*"]`
 - `[observability]`: logs and traces enabled.
 - All `/api/*` routes explicitly set `Cache-Control: no-store` (`public/_headers` only covers static assets).
-- Current routes:
+- Routes:
   - `GET|HEAD /api/health` → `200 { "ok": true }`
-  - `GET /api/dna/musicbrainz?artist=...` → proxy to `https://musicbrainz.org/ws/2/artist` with compliant custom `User-Agent: Tagline/1.0 (https://github.com/jwarren9393/Tagline)`
+  - `GET /api/dna/musicbrainz?artist=...` → proxy to `https://musicbrainz.org/ws/2/artist` with custom `User-Agent: Tagline/1.0 (https://github.com/jwarren9393/Tagline)`
   - `GET /api/dna/deezer?q=...&limit=...` or `?id=<digits>` → proxy to `https://api.deezer.com/search/track` or `/track/:id` for BPM, duration, and gain
   - `GET /api/dna/genius?q=...` → proxy to `https://api.genius.com/search` using optional `GENIUS_API_TOKEN` Worker secret; returns `200 { "skipped": true, "reason": "GENIUS_API_TOKEN not configured" }` when unset
   - `POST /api/nanogpt/check-balance` → stateless pass-through to `https://nano-gpt.com/api/check-balance`
@@ -124,41 +138,23 @@ Tagline/
 - `sessions`: `'id, updatedAt, createdAt, pinned'` — capped at **200** entries, dropping oldest unpinned first.
 - `vibeVault`: `'id, name, updatedAt'`
 - `drafts`: `'id, updatedAt, title'`
-- `voiceMemos`: `'id, draftId, createdAt'` — stores audio `Blob`s locally.
+- `voiceMemos`: `'id, draftId, createdAt'` — stores audio `Blob`s locally with draft linkage.
 - `kv`: `'key'` — stores `app_settings` (model, billing mode, split-model config, favorites) and `nanogpt_api_key`.
 
-### PWA (`vite.config.ts`)
-- `registerType: 'prompt'` so updates wait for explicit user confirmation (*Restart now*) rather than reloading mid-session.
+### PWA (`vite.config.ts`) & Keyboard Shortcuts
+- `registerType: 'prompt'` so updates wait for explicit user confirmation (*Restart now*) and stay suppressed while actively generating or recording.
+- `beforeinstallprompt` is captured early in `src/main.tsx` and surfaced in Settings as **Install Tagline** (with Android Chrome / iOS Safari hints when no prompt event is available).
+- `StorageNudge` offers `navigator.storage.persist()` once the user has saved sessions, drafts, or voice memos.
 - Bundled `@fontsource/fraunces` (600, 700) and `@fontsource/source-sans-3` (400, 500, 600, 700) precached as `.woff2` assets for full offline typography.
 - Workbox `navigateFallback: '/index.html'` with `navigateFallbackDenylist: [/^\/api\//]` so API requests always hit the Worker.
-- `clientsClaim: true`, `cleanupOutdatedCaches: true`, dev SW disabled (`devOptions.enabled: false`).
+- Desktop shortcuts: `Alt+1` New Song, `Alt+2` Lyric Rescue, `Alt+3` Songwriting, `Alt+4` Session; `m` toggles the metronome inside Songwriting when not typing in an input.
 
 ---
 
-## 4. Planned architecture & phased roadmap
+## 4. Phased Build History
 
-### Phase 1: Core Craft Brain, Data Layer, Backups & NanoGPT Client ✅ Complete
-- Verbatim craft prompts & datasets (`src/prompts/systemPrompts.ts`, `src/data/clicheFamilies.ts`, `genreTemplates.ts`, `evalFixtures.ts`).
-- Craft analysis & evaluation (`syllableAnalyzer.ts`, `clicheDetector.ts`, `promptEval.ts`, `lineLockService.ts`, `sunoLimits.ts`, `trackMatch.ts`) with `promptEval.test.ts` gate (**good ≥ 85%**, **bad < 65%**).
-- Dexie database `tagline_pwa`: `sessions` (cap 200, dropping oldest unpinned), `vibeVault`, `drafts`, `voiceMemos` (`Blob`), `kv`.
-- Portable `.tagline.json` export/import envelopes (`tagline.session`, `tagline.history`, `tagline.backup`).
-- NanoGPT client (`fetch` + `ReadableStream` SSE streaming, `AbortController`, non-stream fallback, Subscription vs Pay-as-you-go, Split-Model routing) + live catalog, credits/usage, runtime stats, favorites, and dark studio theme.
-
-### Phase 2: Multi-Pass Pipeline, Lyric Rescue, Results Power-Ups & History ✅ Complete
-- Full **Generate** (`inspiration` → `scenes` → `arc` → `draft` → `cliche` → `optimize` → `style`) and **Lyric Rescue** (`diagnose` → `rewrite` → `cliche` → `optimize` → `style`) with streaming, checkpointing, Cancel & Resume, Split-Model routing, and Rescue constraint flags.
-- Post-generate tools: `makeMoreSpecific`, `regenerateSection`, `sendChat`, `LlmJudge`, `runAbExperiment`.
-- Mobile-first single-shell navigation (**New Song / Lyric Rescue / Songwriting / Session** + History + Settings) with isolated intake states.
-- Results power-ups: editable Lyrics/Style/Exclude, live `SunoLimits` gauges, one-tap Copy (including Title), **Lines & Locks**, **Version History & Undo/Redo** (cap 20), **Before/After Diff View** (`Copy Diff`, `Revert Section`), `EvalPanel`, prompt reuse, and Suno pack export/share.
-
-### Phase 3: Worker Proxy & Inspiration DNA ✅ Complete
-- CORS-free server-side Worker proxy endpoints (all hard-coded upstream hosts, encoded params, `Cache-Control: no-store`, never log secrets):
-  - `GET /api/dna/musicbrainz` (custom `User-Agent: Tagline/1.0 (https://github.com/jwarren9393/Tagline)`)
-  - `GET /api/dna/deezer` (search & track detail lookup for BPM, duration, gain)
-  - `GET /api/dna/genius` (uses optional `GENIUS_API_TOKEN` Worker secret; cleanly returns `200 { skipped: true, reason: "GENIUS_API_TOKEN not configured" }` when unset)
-- Browser clients (`musicbrainzClient.ts`, `deezerClient.ts`, `geniusClient.ts`) & `inspirationDnaService.ts` with strict `trackMatch.ts` rejection (miss > wrong song), graceful partial-source fallback, and strictly ephemeral Genius lyric analysis.
-- Inspiration DNA integrated into `NewSongIntake` (collapsible reference panel + **Analyze DNA** + measured audio chips) and Pass 0 of `lyricPipeline.ts`.
-
-### Phase 4: Songwriting Tab, PWA Polish, Cleanup & Final Doc Scrub
-- Hand-written drafts auto-saved to Dexie, Flow Check, Rhyme Helper, Boneyard scratchpad, Web Audio API Metronome + Tap Tempo, and `MediaRecorder` Voice Memos stored locally as `Blob`s.
-- Prompt-mode `UpdateBanner`, `beforeinstallprompt` install capture, `StorageNudge`, Error Boundaries, keyboard shortcuts, and WCAG contrast tests (`≥ 4.5:1`).
-- Final reference cleanup and standalone documentation pass.
+- **Phase 0 ✅ Complete:** Repository scaffold, PWA manifest/service worker, Cloudflare Worker with static assets and `/api/health`.
+- **Phase 1 ✅ Complete:** Core craft prompts & datasets (`systemPrompts.ts`, `clicheFamilies.ts`, `genreTemplates.ts`, `evalFixtures.ts`), analyzers (`syllableAnalyzer.ts`, `clicheDetector.ts`, `promptEval.ts`, `lineLockService.ts`, `sunoLimits.ts`, `trackMatch.ts`), Dexie `tagline_pwa` & `.tagline.json` backups, NanoGPT SSE streaming client, catalog/credits/runtime stats, and dark studio theme.
+- **Phase 2 ✅ Complete:** Multi-pass **Generate** & **Lyric Rescue** pipelines with streaming, checkpoint/resume, Split-Model routing, post-generate refinement (`makeMoreSpecific`, `regenerateSection`, `sendChat`, `LlmJudge`, A/B test), mobile-first shell with isolated intake states, History screen, and Results power-ups (Lines & Locks, Version History/Undo/Redo, Diff View & Revert Section, EvalPanel, Suno Pack share/export).
+- **Phase 3 ✅ Complete:** CORS-free Worker proxy endpoints (`/api/dna/musicbrainz`, `/api/dna/deezer`, `/api/dna/genius`), strict `trackMatch` clients, partial-source fallback, ephemeral Genius lyric analysis, and Inspiration DNA integration in `NewSongIntake` and Pass 0.
+- **Phase 4 ✅ Complete:** **Songwriting Studio** (auto-save drafts, Boneyard scratchpad, quick Suno structure tags, Flow Check, Rhyme Helper, sample-accurate Web Audio API metronome + tap tempo, `MediaRecorder` voice memos stored as local `Blob`s with safe object URL cleanup), PWA polish (`UpdateBanner`, install capture, `StorageNudge`, Error Boundaries, keyboard shortcuts), WCAG AA contrast test suite (`≥ 4.5:1`), and standalone documentation scrub.

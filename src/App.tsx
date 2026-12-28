@@ -1,12 +1,16 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Route, Routes, useNavigate } from 'react-router'
 import { History, Music2, PenTool, Settings, Sparkles, Wand2 } from 'lucide-react'
+import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { NewSongIntake, RescueIntake } from '@/components/IntakeForms'
 import { PipelineProgressCard } from '@/components/PipelineProgressCard'
+import { PwaUpdateHost } from '@/components/PwaUpdateHost'
 import { ResultsWorkspace } from '@/components/ResultsWorkspace'
+import { StorageNudge } from '@/components/StorageNudge'
 import { getSettings, resolveFastModel, upsertSession } from '@/db/taglineDb'
 import { SettingsScreen } from '@/screens/SettingsScreen'
 import { HistoryScreen } from '@/screens/HistoryScreen'
+import { SongwritingScreen } from '@/screens/SongwritingScreen'
 import { InspirationDnaService } from '@/services/inspirationDnaService'
 import { LlmJudge } from '@/services/llmJudge'
 import { LyricPipeline } from '@/services/lyricPipeline'
@@ -91,8 +95,49 @@ export default function App() {
   const [artifacts, setArtifacts] = useState<Record<string, string>>({})
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [busyAction, setBusyAction] = useState<string | null>(null)
+  const [isRecording, setIsRecording] = useState(false)
+  const [metronomeToggleSignal, setMetronomeToggleSignal] = useState(0)
 
   const cancelRef = useRef<PipelineCancellationToken | null>(null)
+
+  // Desktop keyboard shortcuts: Alt+1..4 switches tabs, "m" toggles metronome in Songwriting.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null
+      const tag = target?.tagName?.toLowerCase()
+      const isTyping =
+        tag === 'input' ||
+        tag === 'textarea' ||
+        tag === 'select' ||
+        Boolean(target?.isContentEditable)
+
+      if (event.altKey && !event.ctrlKey && !event.metaKey) {
+        if (event.key === '1') {
+          event.preventDefault()
+          setActiveTab('new')
+        } else if (event.key === '2') {
+          event.preventDefault()
+          setActiveTab('rescue')
+        } else if (event.key === '3') {
+          event.preventDefault()
+          setActiveTab('songwriting')
+        } else if (event.key === '4') {
+          event.preventDefault()
+          setActiveTab('session')
+        }
+        return
+      }
+
+      if (!isTyping && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (event.key.toLowerCase() === 'm' && activeTab === 'songwriting') {
+          event.preventDefault()
+          setMetronomeToggleSignal((n) => n + 1)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [activeTab])
 
   const persistSession = useCallback(async (session: GenerationSession) => {
     try {
@@ -474,116 +519,135 @@ export default function App() {
           </div>
         )}
 
+        <StorageNudge />
+
         {activeTab === 'new' && (
-          <NewSongIntake
-            idea={newIdea}
-            onChange={setNewIdea}
-            running={running}
-            onSubmit={() => void runPipeline({ mode: 'generate', idea: newIdea })}
-            onExtractDna={async ({ artist, song, lyricsExcerpt }) => {
-              const settings = await getSettings()
-              return dnaService.extract({
-                artist,
-                song,
-                lyricsExcerpt,
-                model: resolveFastModel(settings),
-              })
-            }}
-          />
+          <ErrorBoundary label="New Song" resetKey="new">
+            <NewSongIntake
+              idea={newIdea}
+              onChange={setNewIdea}
+              running={running}
+              onSubmit={() => void runPipeline({ mode: 'generate', idea: newIdea })}
+              onExtractDna={async ({ artist, song, lyricsExcerpt }) => {
+                const settings = await getSettings()
+                return dnaService.extract({
+                  artist,
+                  song,
+                  lyricsExcerpt,
+                  model: resolveFastModel(settings),
+                })
+              }}
+            />
+          </ErrorBoundary>
         )}
 
         {activeTab === 'rescue' && (
-          <RescueIntake
-            idea={rescueIdea}
-            onChange={setRescueIdea}
-            running={running}
-            onSubmit={() => void runPipeline({ mode: 'rescue', idea: rescueIdea })}
-          />
+          <ErrorBoundary label="Lyric Rescue" resetKey="rescue">
+            <RescueIntake
+              idea={rescueIdea}
+              onChange={setRescueIdea}
+              running={running}
+              onSubmit={() => void runPipeline({ mode: 'rescue', idea: rescueIdea })}
+            />
+          </ErrorBoundary>
         )}
 
         {activeTab === 'songwriting' && (
-          <section className="rounded-xl border border-line bg-ink-elevated p-6 space-y-2">
-            <h2 className="font-display text-xl font-semibold text-text">Songwriting Studio</h2>
-            <p className="text-sm text-text-muted leading-relaxed">
-              Hand-written drafts, auto-save, Flow Check, Rhyme Helper, Boneyard scratchpad, Web
-              Audio metronome + tap tempo, and local Voice Memos arrive in Phase 4.
-            </p>
-          </section>
+          <ErrorBoundary label="Songwriting Studio" resetKey="songwriting">
+            <SongwritingScreen
+              onRecordingChange={setIsRecording}
+              metronomeToggleSignal={metronomeToggleSignal}
+            />
+          </ErrorBoundary>
         )}
 
         {activeTab === 'session' && (
-          <div className="space-y-4">
-            {passes.length > 0 && (
-              <PipelineProgressCard
-                passes={passes}
-                running={running}
-                onCancel={handleCancelPipeline}
-                onResume={handleResumePipeline}
-              />
-            )}
+          <ErrorBoundary label="Session" resetKey={activeSession?.id ?? 'none'}>
+            <div className="space-y-4">
+              {passes.length > 0 && (
+                <PipelineProgressCard
+                  passes={passes}
+                  running={running}
+                  onCancel={handleCancelPipeline}
+                  onResume={handleResumePipeline}
+                />
+              )}
 
-            {activeSession ? (
-              <ResultsWorkspace
-                session={activeSession}
-                onUpdateResult={updateActiveResult}
-                onUndo={handleUndo}
-                onRedo={handleRedo}
-                canUndo={undoStack.length > 0}
-                canRedo={redoStack.length > 0}
-                onSelectVersion={handleSelectVersion}
-                onMakeMoreSpecific={handleMakeMoreSpecific}
-                onRegenerateSection={handleRegenerateSection}
-                onRunAbTest={handleRunAbTest}
-                onRunJudge={handleRunJudge}
-                onSendChat={handleSendChat}
-                onRegeneratePrompt={(idea) => {
-                  const mode = idea.mode === 'rescue' || idea.rescue ? 'rescue' : 'generate'
-                  void runPipeline({ mode, idea })
-                }}
-                onEditAsNewIdea={handleReusePrompt}
-                busyAction={busyAction}
-              />
-            ) : (
-              !running && (
-                <section className="rounded-xl border border-line bg-ink-elevated p-6 text-center space-y-3">
-                  <h2 className="font-display text-xl font-semibold text-text">No Active Session</h2>
-                  <p className="text-sm text-text-muted">
-                    Generate a song, run Lyric Rescue, or open a saved session from History.
-                  </p>
-                  <div className="flex flex-wrap justify-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('new')}
-                      className="studio-btn-primary text-xs"
-                    >
-                      New Song
-                    </button>
-                    <Link to="/history" className="studio-btn-outline text-xs">
-                      Open History
-                    </Link>
-                  </div>
-                </section>
-              )
-            )}
-          </div>
+              {activeSession ? (
+                <ResultsWorkspace
+                  session={activeSession}
+                  onUpdateResult={updateActiveResult}
+                  onUndo={handleUndo}
+                  onRedo={handleRedo}
+                  canUndo={undoStack.length > 0}
+                  canRedo={redoStack.length > 0}
+                  onSelectVersion={handleSelectVersion}
+                  onMakeMoreSpecific={handleMakeMoreSpecific}
+                  onRegenerateSection={handleRegenerateSection}
+                  onRunAbTest={handleRunAbTest}
+                  onRunJudge={handleRunJudge}
+                  onSendChat={handleSendChat}
+                  onRegeneratePrompt={(idea) => {
+                    const mode = idea.mode === 'rescue' || idea.rescue ? 'rescue' : 'generate'
+                    void runPipeline({ mode, idea })
+                  }}
+                  onEditAsNewIdea={handleReusePrompt}
+                  busyAction={busyAction}
+                />
+              ) : (
+                !running && (
+                  <section className="rounded-xl border border-line bg-ink-elevated p-6 text-center space-y-3">
+                    <h2 className="font-display text-xl font-semibold text-text">No Active Session</h2>
+                    <p className="text-sm text-text-muted">
+                      Generate a song, run Lyric Rescue, or open a saved session from History.
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('new')}
+                        className="studio-btn-primary text-xs"
+                      >
+                        New Song
+                      </button>
+                      <Link to="/history" className="studio-btn-outline text-xs">
+                        Open History
+                      </Link>
+                    </div>
+                  </section>
+                )
+              )}
+            </div>
+          </ErrorBoundary>
         )}
       </div>
     </div>
   )
 
   return (
-    <Routes>
-      <Route path="/settings" element={<SettingsScreen />} />
-      <Route
-        path="/history"
-        element={
-          <HistoryScreen
-            onOpenSession={handleOpenSession}
-            onReusePrompt={handleReusePrompt}
-          />
-        }
-      />
-      <Route path="*" element={studioShell} />
-    </Routes>
+    <ErrorBoundary label="Tagline">
+      <Routes>
+        <Route
+          path="/settings"
+          element={
+            <ErrorBoundary label="Settings" resetKey="settings">
+              <SettingsScreen />
+            </ErrorBoundary>
+          }
+        />
+        <Route
+          path="/history"
+          element={
+            <ErrorBoundary label="History" resetKey="history">
+              <HistoryScreen
+                onOpenSession={handleOpenSession}
+                onReusePrompt={handleReusePrompt}
+              />
+            </ErrorBoundary>
+          }
+        />
+        <Route path="*" element={studioShell} />
+      </Routes>
+      <PwaUpdateHost suppressed={running || isRecording} />
+    </ErrorBoundary>
   )
 }

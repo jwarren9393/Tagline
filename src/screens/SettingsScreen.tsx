@@ -8,6 +8,7 @@ import {
   EyeOff,
   KeyRound,
   Layers,
+  Smartphone,
   Sparkles,
   Trash2,
   Upload,
@@ -31,6 +32,7 @@ import {
   saveSettings,
   setApiKey,
 } from '@/db/taglineDb'
+import { promptInstall, subscribeInstallPrompt } from '@/services/installPrompt'
 import { DEFAULT_APP_SETTINGS, type AppSettings } from '@/types/tagline'
 
 interface DbStats {
@@ -49,6 +51,12 @@ export function SettingsScreen() {
   const [browseTarget, setBrowseTarget] = useState<'primary' | 'fast' | null>(null)
   const [creditsOpen, setCreditsOpen] = useState(false)
   const [stats, setStats] = useState<DbStats>({ sessions: 0, vibes: 0, drafts: 0, voiceMemos: 0 })
+  const [canInstall, setCanInstall] = useState(false)
+  const [isStandalone] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(display-mode: standalone)').matches
+      : false,
+  )
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const refreshStats = async (): Promise<void> => {
@@ -59,6 +67,22 @@ export function SettingsScreen() {
       db.voiceMemos.count(),
     ])
     setStats({ sessions, vibes, drafts, voiceMemos })
+  }
+
+  useEffect(() => {
+    return subscribeInstallPrompt(setCanInstall)
+  }, [])
+
+  const handleInstallApp = async (): Promise<void> => {
+    const outcome = await promptInstall()
+    if (outcome === 'accepted') {
+      setStatus({ kind: 'ok', text: 'Tagline install started.' })
+    } else if (outcome === 'unavailable') {
+      setStatus({
+        kind: 'ok',
+        text: 'Use your browser menu (Add to Home screen / Install app) to install Tagline.',
+      })
+    }
   }
 
   useEffect(() => {
@@ -389,6 +413,39 @@ export function SettingsScreen() {
                 </div>
               )}
             </div>
+          </section>
+
+          {/* Install App */}
+          <section className="rounded-xl border border-line bg-ink-elevated p-5 space-y-3">
+            <div className="flex items-center gap-2">
+              <Smartphone className="h-4 w-4 text-mint" />
+              <h2 className="font-display text-lg font-semibold text-text">Install Tagline</h2>
+            </div>
+            {isStandalone ? (
+              <p className="text-xs text-mint">
+                Tagline is running as an installed app on this device.
+              </p>
+            ) : canInstall ? (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-xs text-text-muted">
+                  Install Tagline for instant offline launch and a full-screen mobile studio.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handleInstallApp()}
+                  className="studio-btn-primary text-xs shrink-0"
+                >
+                  Install Tagline
+                </button>
+              </div>
+            ) : (
+              <p className="text-xs text-text-muted leading-relaxed">
+                On Android Chrome, open the <span className="text-text font-medium">⋮</span> menu
+                and tap <span className="text-text font-medium">Install app</span> (or{' '}
+                <span className="text-text font-medium">Add to Home screen</span>). On iOS Safari,
+                tap Share → Add to Home Screen.
+              </p>
+            )}
           </section>
 
           {/* Local Data & Backups */}

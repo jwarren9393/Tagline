@@ -277,7 +277,7 @@ function createThrottledTokenUpdater(
 
 /**
  * Multi-pass lyric + style generation & Lyric Rescue pipeline for Suno.
- * Ported faithfully from lyric_pipeline.dart.
+ * Multi-pass songwriting and lyric rescue pipeline.
  */
 export class LyricPipeline {
   private readonly client: NanoGptClient

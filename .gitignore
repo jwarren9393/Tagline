@@ -11,9 +11,6 @@ dist/
 .env
 .env.*
 
-# Temporary reference files (never commit)
-_ref/
-
 # Logs & misc
 *.log
 .DS_Store
