@@ -159,7 +159,10 @@ export function HistoryScreen({ onOpenSession, onReusePrompt }: HistoryScreenPro
 
         {/* Rounded search bar */}
         <div className="relative">
-          <Search className="h-4 w-4 text-text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <Search
+            aria-hidden="true"
+            className="pointer-events-none h-4 w-4 text-text-muted absolute left-3.5 top-1/2 -translate-y-1/2"
+          />
           <input
             aria-label="Search history"
             value={query}

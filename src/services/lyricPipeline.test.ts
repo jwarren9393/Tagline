@@ -8,8 +8,11 @@ import {
 } from '@/data/evalFixtures'
 import {
   LyricPipeline,
+  RESCUE_MODE_PRESETS,
+  activeRescueConstraintLabels,
   constraintsPromptBlock,
   findRetryPassId,
+  matchRescuePreset,
 } from '@/services/lyricPipeline'
 import { LlmJudge } from '@/services/llmJudge'
 import {
@@ -198,6 +201,69 @@ describe('LyricPipeline & LlmJudge', () => {
     expect(calls.map((c) => c.temperature)).toEqual([0.4, 0.75, 0.7, 0.5, 0.55])
     expect(result.notes).toContain('Constraints:')
     expect(result.stylePrompt).toContain('indie pop')
+  })
+
+  it('wires punchUpRhymes, cutCliches, and remasterStyle=false into Rescue constraints and skips style pass', async () => {
+    const lightPreset = RESCUE_MODE_PRESETS.find((p) => p.id === 'light_polish')!
+    const heavyPreset = RESCUE_MODE_PRESETS.find((p) => p.id === 'heavy_remaster')!
+    const vibePreset = RESCUE_MODE_PRESETS.find((p) => p.id === 'vibe_shift')!
+
+    expect(matchRescuePreset({ ...sampleRescueInput, ...lightPreset.flags })).toBe('light_polish')
+    expect(matchRescuePreset({ ...sampleRescueInput, ...heavyPreset.flags })).toBe('heavy_remaster')
+    expect(matchRescuePreset({ ...sampleRescueInput, ...vibePreset.flags })).toBe('vibe_shift')
+    expect(
+      matchRescuePreset({
+        ...sampleRescueInput,
+        ...lightPreset.flags,
+        punchUpRhymes: false,
+      }),
+    ).toBeNull()
+
+    const lightBlock = constraintsPromptBlock({
+      ...sampleRescueInput,
+      ...lightPreset.flags,
+    })
+    expect(lightBlock).toContain('PUNCH UP RHYMES')
+    expect(lightBlock).toContain('CUT CLICHÉS / AI-SLOP')
+    expect(lightBlock).toContain('KEEP ORIGINAL STYLE')
+    expect(
+      activeRescueConstraintLabels({ ...sampleRescueInput, ...lightPreset.flags }),
+    ).toContain('Keep original Style')
+
+    const softBlock = constraintsPromptBlock({
+      ...sampleRescueInput,
+      punchUpRhymes: false,
+      cutCliches: false,
+      remasterStyle: true,
+    })
+    expect(softBlock).toContain('KEEP RHYME FEEL')
+    expect(softBlock).toContain('LIGHT CLICHÉ TOUCH')
+    expect(softBlock).toContain('REMASTER STYLE')
+
+    const { client, calls } = makeFakeClient((opts) => {
+      if (opts.system.includes('lyric diagnostician')) {
+        return JSON.stringify({ summary: 'Tighten.', keep: ['hook'], fix: ['verse 1'] })
+      }
+      if (opts.system.includes('final Suno optimizer')) {
+        return JSON.stringify({ title: 'Old Coat', lyrics: kGoodLyrics, notes: '' })
+      }
+      return kGoodLyrics
+    })
+
+    const pipeline = new LyricPipeline(client)
+    const result = await pipeline.rescue({
+      input: {
+        ...sampleRescueInput,
+        ...lightPreset.flags,
+      },
+    })
+
+    // Style remaster pass must be skipped when remasterStyle is false
+    expect(calls).toHaveLength(4)
+    expect(calls.some((c) => c.system.includes('Style remaster engineer'))).toBe(false)
+    expect(result.stylePrompt).toBe('indie pop, midtempo, 100 BPM')
+    expect(result.excludeStyles).toBe('metal')
+    expect(result.notes).toContain('Keep original Style')
   })
 
   it('supports Cancel and Resume checkpointing skipping completed passes', async () => {

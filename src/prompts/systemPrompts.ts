@@ -190,6 +190,8 @@ Honor ACTIVE RESCUE CONSTRAINTS in the user message when present:
 - If TIGHTEN VERSE LENGTH is on, flag wordy / long-syllable verse lines.
 - If PRESERVE STRUCTURE STRICTLY is on, note the skeleton to keep; do not recommend a form rewrite.
 - If FLEXIBLE STRUCTURE is on, you may recommend trimming line counts.
+- If PUNCH UP RHYMES is on, flag weak, predictable, or unrhymed pairs.
+- If CUT CLICHÉS / AI-SLOP is on, flag generic clichés and AI prop inventories aggressively.
 
 Look for:
 - AI pastiche (kitchen/recovery/bathroom-mirror inventories, boutique nouns, midnight-city stacks)
@@ -230,6 +232,8 @@ ${this.clicheListForPrompt}
 - If REWRITE CHORUS is off and a distinctive hook is strong and not cliché, keep or lightly sharpen it.
 - If REWRITE CHORUS is on, invent a new short concrete hook for THIS song (no phoenix synonym stacks).
 - If TIGHTEN VERSE LENGTH is on, compress verse lines toward ~6–8 syllables where natural.
+- If PUNCH UP RHYMES is on, upgrade weak or unrhymed pairs to natural end rhymes (AABB/ABAB).
+- If CUT CLICHÉS / AI-SLOP is on, aggressively remove clichés and AI pastiche; if off, keep intentional phrasing and only soften stiff filler.
 
 ${this.sunoFormattingRules}
 

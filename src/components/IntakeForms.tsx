@@ -23,7 +23,15 @@ import {
 import { VibeVaultSheet } from '@/components/VibeVaultSheet'
 import { genreById, genresOrdered, moodsOrdered } from '@/data/genreTemplates'
 import { getSettings, saveSettings } from '@/db/taglineDb'
+import { RESCUE_MODE_PRESETS, matchRescuePreset } from '@/services/lyricPipeline'
 import type { InspirationDna, LyricRescueInput, SongIdea, VibeProfile } from '@/types/tagline'
+
+const RESCUE_INTENT_STARTERS = [
+  'More emotional punch',
+  'Better end rhymes',
+  'Suno rushed Verse 2',
+  'Strip AI phrasing',
+] as const
 
 function formatDurationMmSs(seconds: number): string {
   const total = Math.max(0, Math.round(seconds))
@@ -715,7 +723,12 @@ export function RescueIntake({
     preserveStructureStrictly: true,
     tightenVerseLength: false,
     rewriteChorus: false,
+    punchUpRhymes: true,
+    cutCliches: true,
+    remasterStyle: true,
   }
+
+  const activePreset = matchRescuePreset(rescue)
 
   function updateRescue(patch: Partial<LyricRescueInput>) {
     const nextRescue: LyricRescueInput = { ...rescue, ...patch }
@@ -725,6 +738,17 @@ export function RescueIntake({
       rawIdea: nextRescue.creatorNotes || nextRescue.title || idea.rawIdea || 'Lyric Rescue',
       rescue: nextRescue,
     })
+  }
+
+  function appendIntentStarter(starter: string) {
+    const current = (rescue.creatorNotes ?? '').trim()
+    if (!current) {
+      updateRescue({ creatorNotes: starter })
+      return
+    }
+    if (current.toLowerCase().includes(starter.toLowerCase())) return
+    const sep = /[.!?]$/.test(current) ? ' ' : '. '
+    updateRescue({ creatorNotes: `${current}${sep}${starter}` })
   }
 
   const lyricsLen = rescue.lyrics.trim().length
@@ -773,32 +797,80 @@ export function RescueIntake({
         />
       </div>
 
-      {/* Rescue controls with amber toggle switches */}
-      <section className="rounded-xl border border-line bg-ink-elevated px-4 py-2">
-        <div className="text-xs font-semibold text-text-muted uppercase tracking-wider pt-1 pb-1">
+      {/* Rescue controls with mode preset pills + amber toggle switches */}
+      <section className="rounded-xl border border-line bg-ink-elevated px-4 py-3 space-y-2">
+        <div className="text-xs font-semibold text-text-muted uppercase tracking-wider">
           Rescue controls
         </div>
-        <AmberSwitchRow
-          id="rescue-preserve-structure"
-          checked={rescue.preserveStructureStrictly ?? true}
-          title="Preserve structure strictly"
-          subtitle="Keep existing section tags and line counts intact"
-          onToggle={(v) => updateRescue({ preserveStructureStrictly: v })}
-        />
-        <AmberSwitchRow
-          id="rescue-tighten-verse"
-          checked={rescue.tightenVerseLength ?? false}
-          title="Tighten verse length"
-          subtitle="Trim dense verses toward ~6–8 syllables per line"
-          onToggle={(v) => updateRescue({ tightenVerseLength: v })}
-        />
-        <AmberSwitchRow
-          id="rescue-rewrite-chorus"
-          checked={rescue.rewriteChorus ?? false}
-          title="Rewrite chorus"
-          subtitle="Replace the chorus with a sharper, concrete hook"
-          onToggle={(v) => updateRescue({ rewriteChorus: v })}
-        />
+        <div
+          role="group"
+          aria-label="Rescue mode presets"
+          className="grid grid-cols-3 gap-1.5 pb-1"
+        >
+          {RESCUE_MODE_PRESETS.map((preset) => {
+            const isActive = activePreset === preset.id
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                aria-pressed={isActive}
+                title={preset.description}
+                onClick={() => updateRescue({ ...preset.flags })}
+                className={`rounded-full border px-2.5 py-1.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap truncate ${
+                  isActive
+                    ? 'border-amber bg-amber text-ink font-semibold'
+                    : 'border-line bg-ink-soft text-text-muted hover:text-text hover:border-amber/60'
+                }`}
+              >
+                {preset.label}
+              </button>
+            )
+          })}
+        </div>
+        <div>
+          <AmberSwitchRow
+            id="rescue-preserve-structure"
+            checked={rescue.preserveStructureStrictly ?? true}
+            title="Preserve structure"
+            subtitle="Keep existing section tags and line counts intact"
+            onToggle={(v) => updateRescue({ preserveStructureStrictly: v })}
+          />
+          <AmberSwitchRow
+            id="rescue-tighten-verse"
+            checked={rescue.tightenVerseLength ?? false}
+            title="Tighten verse length"
+            subtitle="Trim dense verses toward ~6–8 syllables per line"
+            onToggle={(v) => updateRescue({ tightenVerseLength: v })}
+          />
+          <AmberSwitchRow
+            id="rescue-rewrite-chorus"
+            checked={rescue.rewriteChorus ?? false}
+            title="Rewrite chorus"
+            subtitle="Replace the chorus with a sharper, concrete hook"
+            onToggle={(v) => updateRescue({ rewriteChorus: v })}
+          />
+          <AmberSwitchRow
+            id="rescue-punch-up-rhymes"
+            checked={rescue.punchUpRhymes ?? true}
+            title="Punch up rhymes"
+            subtitle="Upgrade weak or unrhymed pairs to natural end rhymes"
+            onToggle={(v) => updateRescue({ punchUpRhymes: v })}
+          />
+          <AmberSwitchRow
+            id="rescue-cut-cliches"
+            checked={rescue.cutCliches ?? true}
+            title="Cut clichés / AI-slop"
+            subtitle="Strip generic filler, neon tropes, and prop inventories"
+            onToggle={(v) => updateRescue({ cutCliches: v })}
+          />
+          <AmberSwitchRow
+            id="rescue-remaster-style"
+            checked={rescue.remasterStyle ?? true}
+            title="Remaster Style"
+            subtitle="When off, leave your pasted Style prompt untouched"
+            onToggle={(v) => updateRescue({ remasterStyle: v })}
+          />
+        </div>
       </section>
 
       <div className="space-y-1.5">
@@ -812,6 +884,18 @@ export function RescueIntake({
           onChange={(e) => updateRescue({ creatorNotes: e.target.value })}
           placeholder="Keep the late-night tone, cut the neon clichés."
         />
+        <div className="flex flex-wrap gap-1.5 pt-0.5">
+          {RESCUE_INTENT_STARTERS.map((starter) => (
+            <button
+              key={starter}
+              type="button"
+              onClick={() => appendIntentStarter(starter)}
+              className="rounded-full border border-line bg-ink-elevated px-2.5 py-1 text-[11px] text-text-muted hover:text-text hover:border-amber/60 transition-colors cursor-pointer"
+            >
+              {starter}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div className="space-y-1.5">

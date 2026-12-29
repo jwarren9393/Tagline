@@ -32,6 +32,7 @@ import type {
   LyricFeedback,
   LyricRescueInput,
   PipelinePass,
+  RescueModePreset,
   SongIdea,
 } from '@/types/tagline'
 
@@ -66,16 +67,90 @@ function asStringList(value: unknown): string[] {
   return value.map((v) => String(v).trim()).filter((s) => s.length > 0)
 }
 
-export function resolveRescueFlags(input: LyricRescueInput): {
+export interface RescueFlags {
   preserveStructureStrictly: boolean
   tightenVerseLength: boolean
   rewriteChorus: boolean
-} {
+  punchUpRhymes: boolean
+  cutCliches: boolean
+  remasterStyle: boolean
+}
+
+export interface RescueModePresetConfig {
+  readonly id: RescueModePreset
+  readonly label: string
+  readonly description: string
+  readonly flags: RescueFlags
+}
+
+export const RESCUE_MODE_PRESETS: readonly RescueModePresetConfig[] = [
+  {
+    id: 'light_polish',
+    label: 'Light polish',
+    description: 'Keep structure and Style; sharpen rhymes and cut clichés',
+    flags: {
+      preserveStructureStrictly: true,
+      tightenVerseLength: false,
+      rewriteChorus: false,
+      punchUpRhymes: true,
+      cutCliches: true,
+      remasterStyle: false,
+    },
+  },
+  {
+    id: 'heavy_remaster',
+    label: 'Heavy remaster',
+    description: 'Full overhaul across structure, verses, chorus, and Style',
+    flags: {
+      preserveStructureStrictly: false,
+      tightenVerseLength: true,
+      rewriteChorus: true,
+      punchUpRhymes: true,
+      cutCliches: true,
+      remasterStyle: true,
+    },
+  },
+  {
+    id: 'vibe_shift',
+    label: 'Vibe shift',
+    description: 'Keep core story while reshaping phrasing & Style toward your intent',
+    flags: {
+      preserveStructureStrictly: true,
+      tightenVerseLength: false,
+      rewriteChorus: false,
+      punchUpRhymes: true,
+      cutCliches: true,
+      remasterStyle: true,
+    },
+  },
+] as const
+
+export function resolveRescueFlags(input: LyricRescueInput): RescueFlags {
   return {
     preserveStructureStrictly: input.preserveStructureStrictly ?? true,
     tightenVerseLength: input.tightenVerseLength ?? false,
     rewriteChorus: input.rewriteChorus ?? false,
+    punchUpRhymes: input.punchUpRhymes ?? true,
+    cutCliches: input.cutCliches ?? true,
+    remasterStyle: input.remasterStyle ?? true,
   }
+}
+
+export function matchRescuePreset(input: LyricRescueInput): RescueModePreset | null {
+  const flags = resolveRescueFlags(input)
+  for (const preset of RESCUE_MODE_PRESETS) {
+    if (
+      flags.preserveStructureStrictly === preset.flags.preserveStructureStrictly &&
+      flags.tightenVerseLength === preset.flags.tightenVerseLength &&
+      flags.rewriteChorus === preset.flags.rewriteChorus &&
+      flags.punchUpRhymes === preset.flags.punchUpRhymes &&
+      flags.cutCliches === preset.flags.cutCliches &&
+      flags.remasterStyle === preset.flags.remasterStyle
+    ) {
+      return preset.id
+    }
+  }
+  return null
 }
 
 export function activeRescueConstraintLabels(input: LyricRescueInput): string[] {
@@ -86,6 +161,9 @@ export function activeRescueConstraintLabels(input: LyricRescueInput): string[] 
   )
   if (flags.tightenVerseLength) labels.push('Tighten verses')
   if (flags.rewriteChorus) labels.push('Rewrite chorus')
+  if (flags.punchUpRhymes) labels.push('Punch up rhymes')
+  if (flags.cutCliches) labels.push('Cut clichés')
+  if (!flags.remasterStyle) labels.push('Keep original Style')
   return labels
 }
 
@@ -117,6 +195,33 @@ export function constraintsPromptBlock(input: LyricRescueInput): string {
   } else {
     lines.push(
       '- KEEP CHORUS IDENTITY: if the existing chorus hook works and is not cliché, keep or lightly sharpen it.',
+    )
+  }
+  if (flags.punchUpRhymes) {
+    lines.push(
+      '- PUNCH UP RHYMES: upgrade weak, predictable, or unrhymed pairs to sharper, natural end rhymes (AABB or ABAB) without forced odd words.',
+    )
+  } else {
+    lines.push(
+      '- KEEP RHYME FEEL: preserve the existing rhyme patterns unless a line is clearly broken.',
+    )
+  }
+  if (flags.cutCliches) {
+    lines.push(
+      '- CUT CLICHÉS / AI-SLOP: aggressively strip generic clichés, neon/shadow/forever filler, and AI prop inventories.',
+    )
+  } else {
+    lines.push(
+      '- LIGHT CLICHÉ TOUCH: keep the original phrasing where it feels intentional; only soften the stiffest filler.',
+    )
+  }
+  if (flags.remasterStyle) {
+    lines.push(
+      '- REMASTER STYLE: polish Style and Exclude for remix/cover paste-back.',
+    )
+  } else {
+    lines.push(
+      '- KEEP ORIGINAL STYLE: leave the pasted Style prompt untouched.',
     )
   }
   return lines.join('\n')
@@ -1040,46 +1145,55 @@ ${lyrics}`,
     }
     index++
 
-    // Pass 4: style remaster (non-fatal if input.stylePrompt exists)
+    // Pass 4: style remaster (skipped when remasterStyle is off; non-fatal if input.stylePrompt exists)
     const styleIndex = index
+    const flags = resolveRescueFlags(input)
     let style = input.stylePrompt?.trim() ?? ''
     let exclude = input.excludeStyles?.trim() ?? ''
-    try {
-      const styleRaw = await runPass({
-        index: styleIndex,
-        system: SystemPrompts.rescueStyleSystem(),
-        user: `Remaster Style + Exclude for paste-back into Suno (remix / cover / reuse).
+    if (!flags.remasterStyle) {
+      updatePass(styleIndex, {
+        status: 'done',
+        output: 'Kept original Style prompt untouched.',
+        modelUsed: undefined,
+      })
+    } else {
+      try {
+        const styleRaw = await runPass({
+          index: styleIndex,
+          system: SystemPrompts.rescueStyleSystem(),
+          user: `Remaster Style + Exclude for paste-back into Suno (remix / cover / reuse).
 
 ${block}
 ${typeof input.targetBpm === 'number' && Number.isFinite(input.targetBpm) ? `\nTARGET TEMPO CONSTRAINT: ${Math.round(input.targetBpm)} BPM — include ${Math.round(input.targetBpm)} BPM in the Style prompt.\n` : ''}
 RESCUED LYRICS (energy cues only — do not put story in Style):
 ${lyrics}`,
-        temperature: 0.55,
-        model: resolvedFast,
-      })
-      artifacts.style_raw = styleRaw
-      emitArtifacts()
-      try {
-        const map = extractJsonObject(styleRaw)
-        const nextStyle = asString(map.style)
-        const nextExclude = asString(map.exclude_styles)
-        if (nextStyle.length > 0) style = nextStyle
-        if (nextExclude.length > 0) exclude = nextExclude
-      } catch {
-        if (styleRaw.trim().length > 0 && style.length === 0) {
-          style = styleRaw.trim()
+          temperature: 0.55,
+          model: resolvedFast,
+        })
+        artifacts.style_raw = styleRaw
+        emitArtifacts()
+        try {
+          const map = extractJsonObject(styleRaw)
+          const nextStyle = asString(map.style)
+          const nextExclude = asString(map.exclude_styles)
+          if (nextStyle.length > 0) style = nextStyle
+          if (nextExclude.length > 0) exclude = nextExclude
+        } catch {
+          if (styleRaw.trim().length > 0 && style.length === 0) {
+            style = styleRaw.trim()
+          }
         }
+        style = truncateText(style, 900)
+        exclude = truncateText(exclude, 900)
+        updatePass(styleIndex, {
+          status: 'done',
+          output: `Style:\n${style}\n\nExclude:\n${exclude}`,
+          modelUsed: resolvedFast,
+        })
+      } catch (err) {
+        if (err instanceof PipelineCancelledError) throw err
+        if (style.trim().length === 0) throw err
       }
-      style = truncateText(style, 900)
-      exclude = truncateText(exclude, 900)
-      updatePass(styleIndex, {
-        status: 'done',
-        output: `Style:\n${style}\n\nExclude:\n${exclude}`,
-        modelUsed: resolvedFast,
-      })
-    } catch (err) {
-      if (err instanceof PipelineCancelledError) throw err
-      if (style.trim().length === 0) throw err
     }
 
     if (notes.length === 0) {

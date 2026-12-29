@@ -74,6 +74,9 @@ function createBlankRescueIdea(): SongIdea {
       preserveStructureStrictly: true,
       tightenVerseLength: false,
       rewriteChorus: false,
+      punchUpRhymes: true,
+      cutCliches: true,
+      remasterStyle: true,
     },
   }
 }
@@ -665,6 +668,9 @@ export default function App() {
         preserveStructureStrictly: prev.rescue?.preserveStructureStrictly ?? true,
         tightenVerseLength: prev.rescue?.tightenVerseLength ?? false,
         rewriteChorus: prev.rescue?.rewriteChorus ?? false,
+        punchUpRhymes: prev.rescue?.punchUpRhymes ?? true,
+        cutCliches: prev.rescue?.cutCliches ?? true,
+        remasterStyle: prev.rescue?.remasterStyle ?? true,
       },
     }))
     setActiveTab('rescue')
@@ -698,6 +704,9 @@ export default function App() {
         preserveStructureStrictly: true,
         tightenVerseLength: false,
         rewriteChorus: false,
+        punchUpRhymes: true,
+        cutCliches: true,
+        remasterStyle: true,
       },
     }
     const result: GenerationResult = {

@@ -49,6 +49,7 @@ Living document for AI agents working on this repository. **Update `AGENTS.md`, 
 | Write Tab QoL | `/api/rhymes` Datamuse proxy, one-tap Replace word, `hasAnalyzableLyrics` Flow check guard, tag strip fade/scroll buttons, draft delete confirm & live `Boneyard (N)` / `Memos (N)` badges | ✅ Complete |
 | Contextual AI Wand & Single-Screen Session | Reusable `FieldWandSheet` + `fieldWand.ts` across all 4 tabs, single-screen Session w/ `Refine whole song` modal, upgraded `AI Review` (Style/Exclude rewrites + 3–5 Title chips), multi-field `ReviewChangesSheet`, living-docs sync | ✅ Complete |
 | Wand UX, Session Cleanup & Rhyme Helper Fix | Editable `CURRENT` field + quick-direction chips in `FieldWandSheet`, removed Session `Make more specific`/`Regen Section`/syllable-spread pills, explicit `Find`/`Enter` Rhyme Helper w/ NanoGPT `fastModel` + hardened `/api/rhymes` fallback, living-docs sync | ✅ Complete |
+| Rescue Controls Overhaul, Placeholder Cleanup & History Search Fix | 3 Rescue mode presets (`Light polish`, `Heavy remaster`, `Vibe shift`), 6 toggles (`punchUpRhymes`, `cutCliches`, `remasterStyle` wired into `lyricPipeline.ts` & `systemPrompts.ts`), intent starter chips, empty-with-placeholder blank drafts/sessions, `@layer components` CSS fix + `HistoryScreen` search icon padding | ✅ Complete |
 
 ## Commands
 

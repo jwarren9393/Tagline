@@ -196,7 +196,7 @@ export function SongwritingScreen({
         setActiveDraft(existing[0])
         await loadMemos(existing[0].id)
       } else {
-        const fresh = await saveDraft(createBlankDraft('Untitled draft'))
+        const fresh = await saveDraft(createBlankDraft())
         if (!active) return
         setDrafts([fresh])
         setActiveDraft(fresh)
@@ -307,7 +307,7 @@ export function SongwritingScreen({
   }
 
   const handleCreateDraft = async () => {
-    const fresh = await saveDraft(createBlankDraft(`Draft ${drafts.length + 1}`))
+    const fresh = await saveDraft(createBlankDraft())
     setDrafts((prev) => [fresh, ...prev])
     setActiveDraft(fresh)
     setSaveState('saved')
@@ -342,7 +342,7 @@ export function SongwritingScreen({
         setActiveDraft(remaining[0])
         await loadMemos(remaining[0].id)
       } else {
-        const fresh = await saveDraft(createBlankDraft('Untitled draft'))
+        const fresh = await saveDraft(createBlankDraft())
         setDrafts([fresh])
         setActiveDraft(fresh)
         setMemos([])

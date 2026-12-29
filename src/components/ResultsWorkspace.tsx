@@ -632,6 +632,7 @@ export function ResultsWorkspace({
           minRows={10}
           value={result.lyrics}
           onChange={(e) => onUpdateResult({ ...result, lyrics: e.target.value })}
+          placeholder="[Verse 1]&#10;Write or paste your lyrics here…"
           className="font-mono text-xs leading-relaxed"
         />
         <div className="pt-0.5">
@@ -665,6 +666,7 @@ export function ResultsWorkspace({
           minRows={3}
           value={result.stylePrompt}
           onChange={(e) => onUpdateResult({ ...result, stylePrompt: e.target.value })}
+          placeholder="e.g., indie rock, dry drums, close-mic baritone, 96 BPM"
         />
         <div className="pt-0.5">
           <GaugePill gauge={styleGauge} />
@@ -697,6 +699,7 @@ export function ResultsWorkspace({
           minRows={2}
           value={result.excludeStyles}
           onChange={(e) => onUpdateResult({ ...result, excludeStyles: e.target.value })}
+          placeholder="e.g., metal, autotune, glossy pop"
         />
         <div className="pt-0.5">
           <GaugePill gauge={excludeGauge} />

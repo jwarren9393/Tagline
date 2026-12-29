@@ -2,12 +2,12 @@ import { db, type TaglineDatabase } from '@/db/taglineDb'
 import { DEFAULT_BPM } from '@/services/metronome'
 import type { SongwritingDraft } from '@/types/tagline'
 
-export function createBlankDraft(title = 'Untitled Draft'): SongwritingDraft {
+export function createBlankDraft(title = ''): SongwritingDraft {
   const now = new Date().toISOString()
   return {
     id: `draft_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     title,
-    lyrics: '[Verse 1]\n\n[Chorus]\n',
+    lyrics: '',
     boneyard: '',
     notes: '',
     bpm: DEFAULT_BPM,
@@ -27,7 +27,7 @@ export async function saveDraft(
 ): Promise<SongwritingDraft> {
   const updated: SongwritingDraft = {
     ...draft,
-    title: draft.title.trim() || 'Untitled Draft',
+    title: draft.title.trim(),
     updatedAt: new Date().toISOString(),
   }
   await database.drafts.put(updated)

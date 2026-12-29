@@ -47,6 +47,8 @@ export interface InspirationDna {
   [key: string]: unknown
 }
 
+export type RescueModePreset = 'light_polish' | 'heavy_remaster' | 'vibe_shift'
+
 export interface LyricRescueInput {
   title?: string
   lyrics: string
@@ -57,6 +59,9 @@ export interface LyricRescueInput {
   preserveStructureStrictly?: boolean
   tightenVerseLength?: boolean
   rewriteChorus?: boolean
+  punchUpRhymes?: boolean
+  cutCliches?: boolean
+  remasterStyle?: boolean
   [key: string]: unknown
 }
 

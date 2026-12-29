@@ -13,6 +13,7 @@ import {
   normalizeJudgeItems,
 } from '@/services/llmJudge'
 import { FieldWandService } from '@/services/fieldWand'
+import { HistoryScreen } from '@/screens/HistoryScreen'
 import { db, getApiKey, getSettings, upsertSession } from '@/db/taglineDb'
 import {
   kGoodLyricsFixture as kGoodLyrics,
@@ -996,5 +997,120 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     await waitFor(async () => {
       expect(await db.drafts.get('draft-badge-1')).toBeUndefined()
     })
+  })
+
+  it('supports Rescue mode presets, manual toggle overrides, and intent starter chips', async () => {
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Rescue' }))
+
+    const lightBtn = screen.getByRole('button', { name: 'Light polish' })
+    const heavyBtn = screen.getByRole('button', { name: 'Heavy remaster' })
+    const vibeBtn = screen.getByRole('button', { name: 'Vibe shift' })
+
+    const preserve = screen.getByRole('switch', { name: /Preserve structure/i })
+    const tighten = screen.getByRole('switch', { name: /Tighten verse length/i })
+    const chorus = screen.getByRole('switch', { name: /Rewrite chorus/i })
+    const rhymes = screen.getByRole('switch', { name: /Punch up rhymes/i })
+    const cliches = screen.getByRole('switch', { name: /Cut clichés \/ AI-slop/i })
+    const style = screen.getByRole('switch', { name: /Remaster Style/i })
+
+    // Default matches Vibe shift
+    expect(vibeBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(preserve).toHaveAttribute('aria-checked', 'true')
+    expect(tighten).toHaveAttribute('aria-checked', 'false')
+    expect(chorus).toHaveAttribute('aria-checked', 'false')
+    expect(rhymes).toHaveAttribute('aria-checked', 'true')
+    expect(cliches).toHaveAttribute('aria-checked', 'true')
+    expect(style).toHaveAttribute('aria-checked', 'true')
+
+    // Light polish turns Remaster Style OFF
+    await user.click(lightBtn)
+    expect(lightBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(preserve).toHaveAttribute('aria-checked', 'true')
+    expect(tighten).toHaveAttribute('aria-checked', 'false')
+    expect(chorus).toHaveAttribute('aria-checked', 'false')
+    expect(rhymes).toHaveAttribute('aria-checked', 'true')
+    expect(cliches).toHaveAttribute('aria-checked', 'true')
+    expect(style).toHaveAttribute('aria-checked', 'false')
+
+    // Heavy remaster flips structure OFF and tighten/chorus/style ON
+    await user.click(heavyBtn)
+    expect(heavyBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(preserve).toHaveAttribute('aria-checked', 'false')
+    expect(tighten).toHaveAttribute('aria-checked', 'true')
+    expect(chorus).toHaveAttribute('aria-checked', 'true')
+    expect(rhymes).toHaveAttribute('aria-checked', 'true')
+    expect(cliches).toHaveAttribute('aria-checked', 'true')
+    expect(style).toHaveAttribute('aria-checked', 'true')
+
+    // Manual override clears active preset highlight
+    await user.click(rhymes)
+    expect(rhymes).toHaveAttribute('aria-checked', 'false')
+    expect(lightBtn).toHaveAttribute('aria-pressed', 'false')
+    expect(heavyBtn).toHaveAttribute('aria-pressed', 'false')
+    expect(vibeBtn).toHaveAttribute('aria-pressed', 'false')
+
+    // Intent starter chips populate & append cleanly
+    const notesBox = screen.getByLabelText('Your intent / thoughts')
+    await user.click(screen.getByRole('button', { name: 'More emotional punch' }))
+    expect(notesBox).toHaveValue('More emotional punch')
+    await user.click(screen.getByRole('button', { name: 'Suno rushed Verse 2' }))
+    expect(notesBox).toHaveValue('More emotional punch. Suno rushed Verse 2')
+    // Clicking same chip again does not duplicate it
+    await user.click(screen.getByRole('button', { name: 'More emotional punch' }))
+    expect(notesBox).toHaveValue('More emotional punch. Suno rushed Verse 2')
+  })
+
+  it('starts New, Rescue, and blank Write fields empty with real placeholders', async () => {
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    )
+
+    // New tab fields start empty with placeholders
+    const rawIdea = screen.getByLabelText('Song idea')
+    expect(rawIdea).toHaveValue('')
+    expect(rawIdea).toHaveAttribute('placeholder')
+    const titleHint = screen.getByLabelText('Title hint (optional)')
+    expect(titleHint).toHaveValue('')
+    expect(titleHint).toHaveAttribute('placeholder')
+
+    // Rescue tab fields start empty with placeholders
+    await user.click(screen.getByRole('button', { name: 'Rescue' }))
+    expect(screen.getByLabelText('Title (optional)')).toHaveValue('')
+    expect(screen.getByLabelText('Your intent / thoughts')).toHaveValue('')
+    expect(screen.getByRole('textbox', { name: /Original lyrics/i })).toHaveValue('')
+    expect(screen.getByLabelText('Original Style (optional)')).toHaveValue('')
+    expect(screen.getByLabelText('Original Exclude (optional)')).toHaveValue('')
+
+    // Write tab blank draft starts empty with placeholders
+    await user.click(screen.getByRole('button', { name: 'Write' }))
+    await waitFor(() => {
+      expect(screen.getByLabelText('Working title')).toBeInTheDocument()
+    })
+    expect(screen.getByLabelText('Working title')).toHaveValue('')
+    expect(screen.getByLabelText('Working title')).toHaveAttribute('placeholder', 'Untitled draft')
+    expect(screen.getByLabelText('Draft lyrics')).toHaveValue('')
+    expect(screen.getByLabelText('Draft lyrics')).toHaveAttribute('placeholder')
+  })
+
+  it('renders HistoryScreen search input with left padding to avoid icon overlap', () => {
+    render(
+      <MemoryRouter>
+        <HistoryScreen onOpenSession={() => {}} onReusePrompt={() => {}} />
+      </MemoryRouter>,
+    )
+
+    const searchInput = screen.getByLabelText('Search history')
+    expect(searchInput).toHaveAttribute('placeholder', 'Search prompts, lyrics, tags...')
+    expect(searchInput).toHaveClass('pl-10')
   })
 })
