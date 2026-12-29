@@ -9,7 +9,7 @@ import {
   formatLocalCraftFlagsForPrompt,
 } from '@/services/clicheDetector'
 import { LineLockService } from '@/services/lineLockService'
-import { SunoLimits, sanitizeExcludeStyles } from '@/services/sunoLimits'
+import { SunoLimits, sanitizeExcludeStyles, sanitizeStylePrompt } from '@/services/sunoLimits'
 import { SyllableAnalyzer } from '@/services/syllableAnalyzer'
 import { TrackMatch } from '@/services/trackMatch'
 
@@ -202,6 +202,19 @@ describe('SunoLimits', () => {
       'EDM, trap, auto-tune, lyric soprano, spoken word, heavy distortion',
     )
     expect(sanitizeExcludeStyles('cliché breakup imagery, purple prose')).toBe('')
+  })
+
+  it('strips track durations from Style Prompts while preserving BPM, eras, genre, and vocals', () => {
+    expect(
+      sanitizeStylePrompt('90s southern soul ballad, 60 BPM, 285s, smoky baritone, 240 sec, 4:45'),
+    ).toBe('90s southern soul ballad, 60 BPM, smoky baritone')
+    expect(
+      sanitizeStylePrompt('indie rock, (285s), duration: 4:45, 1980s gated snare, 120 BPM, 4/4'),
+    ).toBe('indie rock, 1980s gated snare, 120 BPM, 4/4')
+    expect(sanitizeStylePrompt('2000s neo-soul, airy alto, 300 seconds')).toBe(
+      '2000s neo-soul, airy alto',
+    )
+    expect(sanitizeStylePrompt('60 BPM, 285s')).toBe('60 BPM')
   })
 })
 

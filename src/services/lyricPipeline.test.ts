@@ -16,6 +16,7 @@ import {
   formatIdeaPromptBlock,
   formatRescuePromptBlock,
   matchRescuePreset,
+  parseOptimizeResponse,
 } from '@/services/lyricPipeline'
 import { LlmJudge } from '@/services/llmJudge'
 import {
@@ -588,5 +589,114 @@ I gripped the counter, knuckles white`
       expect(calls[i].user).toContain('I + verb')
     }
     expect(result.excludeStyles).toBe('metal, autotune')
+  })
+
+  it('repairs malformed optimize JSON with literal newlines and escaped quotes without leaking wrapper or notes', async () => {
+    const malformedOptimize = [
+      '```json',
+      '{',
+      '  "title": "Still Payin\'",',
+      '  "lyrics": "[Intro]',
+      'Soft organ swells',
+      '',
+      '[Verse 1]',
+      'She told her sister, \\"He\'ll be fine by June\\"',
+      'Ten years of split rent, same bent key',
+      '',
+      '[Chorus]',
+      'Still payin\' for a house we left",',
+      '  "notes": "Trimmed lines for 60 BPM pocket."',
+      '}',
+      '```',
+    ].join('\n')
+
+    const parsed = parseOptimizeResponse(malformedOptimize)
+    expect(parsed.wasJson).toBe(true)
+    expect(parsed.title).toBe("Still Payin'")
+    expect(parsed.notes).toBe('Trimmed lines for 60 BPM pocket.')
+    expect(parsed.lyrics).toContain('[Intro]')
+    expect(parsed.lyrics).toContain('She told her sister, "He\'ll be fine by June"')
+    expect(parsed.lyrics).not.toContain('{')
+    expect(parsed.lyrics).not.toContain('}')
+    expect(parsed.lyrics).not.toContain('"notes"')
+    expect(parsed.lyrics).not.toContain('\\"')
+
+    // End-to-end Generate with Inspiration DNA (285s duration) + malformed optimize + leaky Style
+    const ideaWithDna: SongIdea = {
+      ...sampleIdea,
+      titleHint: '',
+      targetBpm: 60,
+      inspiration: {
+        artist: 'Ref Artist',
+        songTitle: 'Ref Song',
+        summary: 'Slow soulful groove',
+        vocalTags: ['smoky baritone', 'melismatic runs'],
+        soundGrooveTags: ['warm organ', 'swung pocket'],
+        styleSeedHints: 'slow soul ballad, 60 BPM, 285s, warm organ',
+        audioProfile: {
+          source: 'deezer',
+          bpm: 60,
+          durationSeconds: 285,
+        },
+        borrow: {
+          vocals: true,
+          soundGroove: true,
+          tempoBpm: true,
+          lyricCadence: true,
+        },
+      },
+    }
+
+    const { client, calls } = makeFakeClient((opts) => {
+      if (opts.system.includes('briefing editor')) return '{"title_ideas":["Still Payin\'"]}'
+      if (opts.system.includes('song architect')) return '{"song_promise":"Paying for the past"}'
+      if (opts.system.includes('final Suno optimizer')) return malformedOptimize
+      if (opts.system.includes('Style prompt engineer')) {
+        return JSON.stringify({
+          style: '90s southern soul ballad, 60 BPM, 285s, smoky baritone, warm organ, 240 sec',
+          exclude_styles: 'EDM, trap drums',
+        })
+      }
+      return kGoodLyrics
+    })
+
+    const pipeline = new LyricPipeline(client)
+    const result = await pipeline.generate({ idea: ideaWithDna })
+
+    expect(result.title).toBe("Still Payin'")
+    expect(result.notes).toBe('Trimmed lines for 60 BPM pocket.')
+    expect(result.lyrics).toContain('She told her sister, "He\'ll be fine by June"')
+    expect(result.lyrics).not.toContain('{')
+    expect(result.lyrics).not.toContain('}')
+    expect(result.lyrics).not.toContain('"notes"')
+    expect(result.lyrics).not.toContain('\\"')
+    expect(result.stylePrompt).toContain('60 BPM')
+    expect(result.stylePrompt).toContain('90s southern soul ballad')
+    expect(result.stylePrompt).not.toContain('285s')
+    expect(result.stylePrompt).not.toContain('240 sec')
+    expect(calls[calls.length - 1].user).toContain('structural pacing context only')
+  })
+
+  it('extracts title, lyrics, and notes via stateful fallback when inner quotes break repaired JSON', () => {
+    const brokenInnerQuotes = [
+      '{',
+      '  "title": "Side Door",',
+      '  "lyrics": "[Verse 1]',
+      'She said "come inside" and shut the latch',
+      'And left a \\"note\\" beside the glass",',
+      '  "notes": "Kept raw spoken dialogue."',
+      '}',
+    ].join('\n')
+
+    const parsed = parseOptimizeResponse(brokenInnerQuotes)
+    expect(parsed.wasJson).toBe(true)
+    expect(parsed.title).toBe('Side Door')
+    expect(parsed.notes).toBe('Kept raw spoken dialogue.')
+    expect(parsed.lyrics).toContain('She said "come inside" and shut the latch')
+    expect(parsed.lyrics).toContain('And left a "note" beside the glass')
+    expect(parsed.lyrics).not.toContain('{')
+    expect(parsed.lyrics).not.toContain('}')
+    expect(parsed.lyrics).not.toContain('"notes"')
+    expect(parsed.lyrics).not.toContain('\\"')
   })
 })

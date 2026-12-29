@@ -321,6 +321,7 @@ Rules:
 - ALWAYS include a concrete numeric BPM (e.g., "68 BPM" — use the provided Target BPM if present, otherwise pick an appropriate tempo for the genre and mood).
 - Front-load strongest descriptors. ~200–500 chars preferred, under 1000.
 - NO story, NO lyrics, NO section tags, NO "no X" in Style.
+- NEVER include exact track durations or lengths in Style (e.g., "285s", "240 sec", "4:45"). Use duration only as structural pacing context.
 - Negatives go in exclude_styles.
 - EXCLUDE STYLES MUST BE SONIC-ONLY: only genre, vocal-style, instrumentation, or production/mix descriptors (e.g., EDM, trap, rap, heavy distortion, auto-tune, upbeat pop, country twang, spoken word). NEVER put lyric-craft or content terms in exclude_styles (e.g., "cliché metaphors", "overwrought melodrama", "cliché breakup imagery", "explicit lyrics", "cheesy lyrics") — those belong strictly in the lyric passes.
 - If an original Style is provided, refine it — do not replace with a different genre
@@ -364,9 +365,11 @@ HARD GUARDRAILS:
   (MusicBrainz / Genius / MEASURED AUDIO PROFILE / user paste). If a source is absent,
   omit it — do not invent BPM, duration, key, album, or that a catalog matched the song.
 - Partial enrichment is fine: use whatever matched (e.g. Genius only) and stay general elsewhere.
-- When a MEASURED AUDIO PROFILE is provided, treat BPM/duration/gain as Style baseline facts.
+- When a MEASURED AUDIO PROFILE is provided, treat BPM/gain as Style baseline facts.
   Put the BPM (or a clear half-time reading) into style_seed_hints. If the catalog BPM
   looks double-time for a ballad/R&B/slow jam, prefer a musical half-time feel and say so.
+  Treat track duration (e.g., 285s / 4:45) strictly as structural pacing context — NEVER
+  emit duration tokens like "285s" or "240 sec" inside style_seed_hints or Style tags.
 - If measured BPM is missing, you may estimate tempo from genre/feel but label it estimated.
 - If unsure about a specific song, stay general and say so in summary.
 - Output STRICTLY as JSON (no markdown fences):
@@ -617,6 +620,7 @@ STYLE FIELD RULES:
 - Front-load the most important descriptors (genre before mood).
 - Be specific and focused. Stay well under 1000 characters (sweet spot ~200–500).
 - NO story, NO lyrics, NO bracketed section tags ([Verse]/Chorus]), NO "no X" negatives in Style.
+- NEVER include exact track durations or lengths in Style (e.g., "285s", "240 sec", "240 seconds", "4:45", "duration: 285s"). Treat any Inspiration DNA duration strictly as structural pacing context, never as a Style tag.
 - Prefer "hook" / "refrain" over narrating song structure. Put negatives in exclude_styles.
 - EXCLUDE STYLES MUST BE SONIC-ONLY: only genre, vocal-style, instrumentation, or production/mix descriptors (e.g., EDM, trap, rap, heavy distortion, auto-tune, upbeat pop, country twang, spoken word). NEVER put lyric-craft or content terms in exclude_styles (e.g., "cliché metaphors", "overwrought melodrama", "prop-list filler", "explicit lyrics", "cheesy lyrics") — those belong strictly in the lyric passes.
 - Prefer concrete sonic cues (instrument roles, vocal texture, room/production) over vague

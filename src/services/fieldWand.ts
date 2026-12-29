@@ -6,12 +6,17 @@ import {
   formatOverlongLinesForPrompt,
   resolveCadenceBudget,
 } from '@/services/cadenceBudget'
-import { NanoGptClient, extractJsonObject } from '@/services/nanogptClient'
+import { NanoGptClient } from '@/services/nanogptClient'
 import {
+  cleanDecodedJsonText,
+  extractArrayKeyValue,
+  extractBraceSlice,
+  extractQuotedKeyValue,
   formatVoiceAndRealDetailsBlock,
-  stripMarkdownFences,
+  parseHardenedJsonObject,
+  stripSurroundingCodeFences,
 } from '@/services/lyricPipeline'
-import { sanitizeExcludeStyles } from '@/services/sunoLimits'
+import { sanitizeExcludeStyles, sanitizeStylePrompt } from '@/services/sunoLimits'
 import type { InspirationDna, VoiceRegister } from '@/types/tagline'
 
 export type WandFieldMode = 'title' | 'style' | 'exclude' | 'lyrics' | 'idea'
@@ -147,202 +152,6 @@ const WAND_KNOWN_KEY_RE =
   /"(?:summary|text|style|stylePrompt|exclude_styles|excludeStyles|lyrics|idea|title_suggestions|titleSuggestions|titles)"\s*:/
 
 /**
- * Strips surrounding markdown code fences (including when surrounded by prose).
- */
-function stripSurroundingCodeFences(raw: string): string {
-  const stripped = stripMarkdownFences(raw)
-  const fencedMatch = stripped.match(/```(?:json)?\s*\r?\n?([\s\S]*?)```/i)
-  if (fencedMatch && fencedMatch[1].trim().length > 0) {
-    return fencedMatch[1].trim()
-  }
-  return stripped
-}
-
-/**
- * Repairs unescaped literal control characters (newlines, tabs, etc.) inside
- * quoted JSON string values so `JSON.parse` can succeed on LLM output.
- */
-function repairJsonControlChars(input: string): string {
-  let out = ''
-  let inString = false
-  let escaped = false
-
-  for (let i = 0; i < input.length; i += 1) {
-    const ch = input[i]
-    if (inString) {
-      if (escaped) {
-        escaped = false
-        if (ch === '\n') {
-          out += '\\n'
-        } else if (ch === '\r') {
-          out += '\\r'
-        } else if (ch === '\t') {
-          out += '\\t'
-        } else {
-          out += ch
-        }
-        continue
-      }
-      if (ch === '\\') {
-        escaped = true
-        out += ch
-        continue
-      }
-      if (ch === '"') {
-        inString = false
-        out += ch
-        continue
-      }
-      if (ch === '\n') {
-        out += '\\n'
-        continue
-      }
-      if (ch === '\r') {
-        out += '\\r'
-        continue
-      }
-      if (ch === '\t') {
-        out += '\\t'
-        continue
-      }
-      const code = ch.charCodeAt(0)
-      if (code < 0x20) {
-        out += `\\u${code.toString(16).padStart(4, '0')}`
-        continue
-      }
-      out += ch
-      continue
-    }
-
-    if (ch === '"') {
-      inString = true
-    }
-    out += ch
-  }
-
-  return out
-}
-
-/**
- * Single-pass JSON string unescaper so leftover `\"`, `\n`, `\r`, `\t`, `\\`
- * sequences never leak into lyrics or other wand fields.
- */
-function unescapeJsonStringFragment(value: string): string {
-  return value.replace(
-    /\\(\\|"|\/|n|r|t|b|f|u[0-9a-fA-F]{4})/g,
-    (match, token: string) => {
-      switch (token) {
-        case '\\':
-          return '\\'
-        case '"':
-          return '"'
-        case '/':
-          return '/'
-        case 'n':
-          return '\n'
-        case 'r':
-          return '\r'
-        case 't':
-          return '\t'
-        case 'b':
-          return '\b'
-        case 'f':
-          return '\f'
-        default:
-          if (token.startsWith('u') && token.length === 5) {
-            const code = Number.parseInt(token.slice(1), 16)
-            return Number.isFinite(code) ? String.fromCharCode(code) : match
-          }
-          return match
-      }
-    },
-  )
-}
-
-function tryParseObject(candidate: string): Record<string, unknown> | null {
-  try {
-    const decoded = JSON.parse(candidate) as unknown
-    if (typeof decoded === 'object' && decoded !== null && !Array.isArray(decoded)) {
-      return decoded as Record<string, unknown>
-    }
-  } catch {
-    // ignore
-  }
-  return null
-}
-
-function extractBraceSlice(input: string): string | null {
-  const start = input.indexOf('{')
-  const end = input.lastIndexOf('}')
-  if (start >= 0 && end > start) {
-    return input.slice(start, end + 1)
-  }
-  return null
-}
-
-function extractQuotedKeyValue(
-  input: string,
-  key: string,
-  preferLastBrace: boolean,
-): string | null {
-  const keyRe = new RegExp(`"${key}"\\s*:\\s*"`)
-  const match = keyRe.exec(input)
-  if (!match) return null
-
-  const valueStart = match.index + match[0].length
-  const rest = input.slice(valueStart)
-
-  // First try a stateful scan that respects escapes and stops at a closing
-  // quote followed by `,` or `}` or end-of-input.
-  let escaped = false
-  let candidateEnd = -1
-  for (let i = 0; i < rest.length; i += 1) {
-    const ch = rest[i]
-    if (escaped) {
-      escaped = false
-      continue
-    }
-    if (ch === '\\') {
-      escaped = true
-      continue
-    }
-    if (ch === '"') {
-      const after = rest.slice(i + 1)
-      if (/^\s*(?:,|\}|$)/.test(after)) {
-        candidateEnd = i
-        // For text/lyrics fields that may contain unescaped inner quotes before
-        // the real final `"}`, keep checking if a later closing `"}` exists.
-        if (!preferLastBrace) break
-      }
-    }
-  }
-
-  let extracted: string
-  if (candidateEnd >= 0) {
-    extracted = rest.slice(0, candidateEnd)
-  } else {
-    // Strip any trailing `" }` wrapper if the JSON was truncated or had unescaped quotes.
-    extracted = rest.replace(/"?\s*\}\s*$/, '')
-  }
-
-  return unescapeJsonStringFragment(extracted).replace(/\r\n/g, '\n')
-}
-
-function extractArrayKeyValue(input: string, key: string): string[] | null {
-  const keyRe = new RegExp(`"${key}"\\s*:\\s*\\[([\\s\\S]*?)\\]`)
-  const match = keyRe.exec(input)
-  if (!match) return null
-  const inner = match[1]
-  const items: string[] = []
-  const itemRe = /"((?:\\[\s\S]|[^"\\])*)"/g
-  let itemMatch: RegExpExecArray | null
-  while ((itemMatch = itemRe.exec(inner)) !== null) {
-    items.push(unescapeJsonStringFragment(itemMatch[1]))
-  }
-  return items.length > 0 ? items : null
-}
-
-/**
  * Fallback stateful/regex extractor for malformed wand JSON that still fails
  * `JSON.parse` after control-character repair (e.g. unescaped inner quotes or
  * trailing `"}` wrappers).
@@ -382,38 +191,11 @@ function looksLikeJsonWrapper(text: string): boolean {
   return WAND_KNOWN_KEY_RE.test(trimmed)
 }
 
-function cleanDecodedText(value: string): string {
-  // Guard against leftover double-escaped `\"` or `\n` sequences from quirky models.
-  let out = value.replace(/\r\n/g, '\n')
-  if (/\\(?:"|n|r|t)/.test(out)) {
-    out = unescapeJsonStringFragment(out)
-  }
-  return out
-}
-
 function parseWandJson(raw: string): Record<string, unknown> | null {
+  const parsed = parseHardenedJsonObject(raw)
+  if (parsed) return parsed
   const cleaned = stripSurroundingCodeFences(raw)
   const slice = extractBraceSlice(cleaned)
-
-  // 1. Standard strict parse via existing helper (handles plain JSON + brace slice)
-  try {
-    return extractJsonObject(cleaned)
-  } catch {
-    // continue to repair & fallback extraction
-  }
-
-  // 2. Repair unescaped control characters inside quoted JSON strings and retry
-  const repairedFull = repairJsonControlChars(cleaned)
-  const parsedFull = tryParseObject(repairedFull)
-  if (parsedFull) return parsedFull
-
-  if (slice) {
-    const repairedSlice = repairJsonControlChars(slice)
-    const parsedSlice = tryParseObject(repairedSlice)
-    if (parsedSlice) return parsedSlice
-  }
-
-  // 3. Dedicated stateful/regex field extractor
   return extractJsonFieldsFallback(slice ?? cleaned)
 }
 
@@ -434,7 +216,7 @@ export function parseFieldWandResponse(raw: string, field: WandFieldMode): Field
       )
       const summary =
         typeof parsed.summary === 'string' && parsed.summary.trim()
-          ? cleanDecodedText(parsed.summary).trim()
+          ? cleanDecodedJsonText(parsed.summary).trim()
           : 'Pick a title idea below to review and apply.'
       return {
         field: 'title',
@@ -456,7 +238,7 @@ export function parseFieldWandResponse(raw: string, field: WandFieldMode): Field
   if (parsed) {
     const summary =
       typeof parsed.summary === 'string' && parsed.summary.trim()
-        ? cleanDecodedText(parsed.summary).trim()
+        ? cleanDecodedJsonText(parsed.summary).trim()
         : `${FIELD_WAND_META[field].label} suggestion ready to review.`
 
     let rawText: string | null = null
@@ -476,12 +258,12 @@ export function parseFieldWandResponse(raw: string, field: WandFieldMode): Field
       rawText = cleanedRaw
     }
 
-    const decodedText = cleanDecodedText(rawText)
+    const decodedText = cleanDecodedJsonText(rawText)
     const proposedText =
       field === 'exclude'
         ? truncateClean(sanitizeExcludeStyles(decodedText), 900)
         : field === 'style'
-          ? truncateClean(decodedText, 900)
+          ? truncateClean(sanitizeStylePrompt(decodedText), 900)
           : decodedText.trim()
 
     return {
@@ -501,7 +283,7 @@ export function parseFieldWandResponse(raw: string, field: WandFieldMode): Field
     field === 'exclude'
       ? truncateClean(sanitizeExcludeStyles(cleanedRaw), 900)
       : field === 'style'
-        ? truncateClean(cleanedRaw, 900)
+        ? truncateClean(sanitizeStylePrompt(cleanedRaw), 900)
         : cleanedRaw
   return {
     field,

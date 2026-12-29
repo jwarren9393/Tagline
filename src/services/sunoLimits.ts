@@ -94,3 +94,29 @@ export function sanitizeExcludeStyles(raw: string): string {
   }
   return kept.join(', ')
 }
+
+const TRACK_DURATION_TOKEN_RE =
+  /(?:(?:track\s+)?(?:duration|length|runtime)\s*:?\s*(?:~?\d{1,4}\s*(?:sec(?:ond)?s?|s)|~?\d{1,2}:[0-5]\d))|(?:(?<![\w'’:])~?\d{1,4}\s*sec(?:ond)?s?\b)|(?:(?<![\w'’:])~?(?!(?:19|20)\d0s\b)(?![1-9]0s\b)\d{2,4}\s*s\b)|(?:(?<![\w/:])~?\d{1,2}:[0-5]\d(?![\w/:]))/gi
+
+/**
+ * Strips standalone track-duration tokens (e.g. `285s`, `240 sec`, `240 seconds`,
+ * `4:45`, `duration: 285s`) from generated Suno Style Prompts while preserving
+ * BPM (`60 BPM`), eras/decades (`90s`, `1980s`, `2000s`), time signatures (`4/4`),
+ * genre, and vocal descriptors. Cleans up dangling punctuation and whitespace.
+ */
+export function sanitizeStylePrompt(raw: string): string {
+  if (!raw || !raw.trim()) return ''
+  return raw
+    .replace(TRACK_DURATION_TOKEN_RE, '')
+    .replace(/\(\s*\)/g, '')
+    .replace(/\[\s*\]/g, '')
+    .replace(/\s*,\s*(?:,\s*)+/g, ', ')
+    .replace(/\s*;\s*(?:;\s*)+/g, '; ')
+    .replace(/\s*·\s*(?:·\s*)+/g, ' · ')
+    .replace(/\s*,\s*;/g, ';')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[\s,;·-]+|[\s,;·-]+$/g, '')
+    .replace(/\s+,/g, ',')
+    .replace(/,(?=\S)/g, ', ')
+    .trim()
+}

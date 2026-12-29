@@ -43,7 +43,7 @@ import {
   type TokenCallback,
 } from '@/services/nanogptClient'
 import { promptEval } from '@/services/promptEval'
-import { sanitizeExcludeStyles } from '@/services/sunoLimits'
+import { sanitizeExcludeStyles, sanitizeStylePrompt } from '@/services/sunoLimits'
 import { SyllableAnalyzer } from '@/services/syllableAnalyzer'
 import type {
   AbVariant,
@@ -58,7 +58,7 @@ import type {
   VoiceRegister,
 } from '@/types/tagline'
 
-export { sanitizeExcludeStyles }
+export { sanitizeExcludeStyles, sanitizeStylePrompt }
 
 export type PassProgressCallback = (passes: PipelinePass[]) => void
 export type ArtifactsCallback = (artifacts: Record<string, string>) => void
@@ -75,6 +75,308 @@ export function stripMarkdownFences(text: string): string {
     }
   }
   return t.trim()
+}
+
+/**
+ * Strips surrounding markdown code fences (including when surrounded by prose).
+ */
+export function stripSurroundingCodeFences(raw: string): string {
+  const stripped = stripMarkdownFences(raw)
+  const fencedMatch = stripped.match(/```(?:json)?\s*\r?\n?([\s\S]*?)```/i)
+  if (fencedMatch && fencedMatch[1].trim().length > 0) {
+    return fencedMatch[1].trim()
+  }
+  return stripped
+}
+
+/**
+ * Repairs unescaped literal control characters (newlines, tabs, etc.) inside
+ * quoted JSON string values so `JSON.parse` can succeed on LLM output.
+ */
+export function repairJsonControlChars(input: string): string {
+  let out = ''
+  let inString = false
+  let escaped = false
+
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i]
+    if (inString) {
+      if (escaped) {
+        escaped = false
+        if (ch === '\n') {
+          out += '\\n'
+        } else if (ch === '\r') {
+          out += '\\r'
+        } else if (ch === '\t') {
+          out += '\\t'
+        } else {
+          out += ch
+        }
+        continue
+      }
+      if (ch === '\\') {
+        escaped = true
+        out += ch
+        continue
+      }
+      if (ch === '"') {
+        inString = false
+        out += ch
+        continue
+      }
+      if (ch === '\n') {
+        out += '\\n'
+        continue
+      }
+      if (ch === '\r') {
+        out += '\\r'
+        continue
+      }
+      if (ch === '\t') {
+        out += '\\t'
+        continue
+      }
+      const code = ch.charCodeAt(0)
+      if (code < 0x20) {
+        out += `\\u${code.toString(16).padStart(4, '0')}`
+        continue
+      }
+      out += ch
+      continue
+    }
+
+    if (ch === '"') {
+      inString = true
+    }
+    out += ch
+  }
+
+  return out
+}
+
+/**
+ * Single-pass JSON string unescaper so leftover `\"`, `\n`, `\r`, `\t`, `\\`
+ * sequences never leak into lyrics or other extracted fields.
+ */
+export function unescapeJsonStringFragment(value: string): string {
+  return value.replace(
+    /\\(\\|"|\/|n|r|t|b|f|u[0-9a-fA-F]{4})/g,
+    (match, token: string) => {
+      switch (token) {
+        case '\\':
+          return '\\'
+        case '"':
+          return '"'
+        case '/':
+          return '/'
+        case 'n':
+          return '\n'
+        case 'r':
+          return '\r'
+        case 't':
+          return '\t'
+        case 'b':
+          return '\b'
+        case 'f':
+          return '\f'
+        default:
+          if (token.startsWith('u') && token.length === 5) {
+            const code = Number.parseInt(token.slice(1), 16)
+            return Number.isFinite(code) ? String.fromCharCode(code) : match
+          }
+          return match
+      }
+    },
+  )
+}
+
+export function cleanDecodedJsonText(value: string): string {
+  let out = value.replace(/\r\n/g, '\n')
+  if (/\\(?:"|n|r|t|\\)/.test(out)) {
+    out = unescapeJsonStringFragment(out)
+  }
+  return out
+}
+
+function tryParseJsonObject(candidate: string): Record<string, unknown> | null {
+  try {
+    const decoded = JSON.parse(candidate) as unknown
+    if (typeof decoded === 'object' && decoded !== null && !Array.isArray(decoded)) {
+      return decoded as Record<string, unknown>
+    }
+  } catch {
+    // ignore
+  }
+  return null
+}
+
+export function extractBraceSlice(input: string): string | null {
+  const start = input.indexOf('{')
+  const end = input.lastIndexOf('}')
+  if (start >= 0 && end > start) {
+    return input.slice(start, end + 1)
+  }
+  return null
+}
+
+/**
+ * Stateful extractor for a quoted JSON string property. Tolerates literal
+ * newlines/tabs and unescaped inner quotes. When `knownKeys` is supplied,
+ * stops at the first closing quote followed by `, "<knownKey>":` or `}` so
+ * multi-key objects like `{ "title": ..., "lyrics": ..., "notes": ... }` never
+ * swallow subsequent fields into `lyrics`.
+ */
+export function extractQuotedKeyValue(
+  input: string,
+  key: string,
+  preferLastBrace: boolean,
+  knownKeys?: readonly string[],
+): string | null {
+  const keyRe = new RegExp(`"${key}"\\s*:\\s*"`)
+  const match = keyRe.exec(input)
+  if (!match) return null
+
+  const valueStart = match.index + match[0].length
+  const rest = input.slice(valueStart)
+  const nextKeyRe =
+    knownKeys && knownKeys.length > 0
+      ? new RegExp(`^\\s*(?:,\\s*"(?:${knownKeys.join('|')})"\\s*:|\\}\\s*$)`)
+      : null
+
+  let escaped = false
+  let candidateEnd = -1
+  for (let i = 0; i < rest.length; i += 1) {
+    const ch = rest[i]
+    if (escaped) {
+      escaped = false
+      continue
+    }
+    if (ch === '\\') {
+      escaped = true
+      continue
+    }
+    if (ch === '"') {
+      const after = rest.slice(i + 1)
+      if (nextKeyRe && nextKeyRe.test(after)) {
+        candidateEnd = i
+        break
+      }
+      if (/^\s*(?:,|\}|$)/.test(after)) {
+        candidateEnd = i
+        if (!preferLastBrace) break
+      }
+    }
+  }
+
+  let extracted: string
+  if (candidateEnd >= 0) {
+    extracted = rest.slice(0, candidateEnd)
+  } else {
+    extracted = rest.replace(/"?\s*\}\s*$/, '')
+  }
+
+  return cleanDecodedJsonText(extracted)
+}
+
+export function extractArrayKeyValue(input: string, key: string): string[] | null {
+  const keyRe = new RegExp(`"${key}"\\s*:\\s*\\[([\\s\\S]*?)\\]`)
+  const match = keyRe.exec(input)
+  if (!match) return null
+  const inner = match[1]
+  const items: string[] = []
+  const itemRe = /"((?:\\[\s\S]|[^"\\])*)"/g
+  let itemMatch: RegExpExecArray | null
+  while ((itemMatch = itemRe.exec(inner)) !== null) {
+    items.push(unescapeJsonStringFragment(itemMatch[1]))
+  }
+  return items.length > 0 ? items : null
+}
+
+/**
+ * Parses an LLM JSON object with code-fence stripping and literal control-char
+ * repair inside quoted strings. Returns `null` if strict + repaired parsing fail.
+ */
+export function parseHardenedJsonObject(raw: string): Record<string, unknown> | null {
+  const cleaned = stripSurroundingCodeFences(raw)
+  const slice = extractBraceSlice(cleaned)
+
+  try {
+    return extractJsonObject(cleaned)
+  } catch {
+    // continue to control-char repair
+  }
+
+  const repairedFull = repairJsonControlChars(cleaned)
+  const parsedFull = tryParseJsonObject(repairedFull)
+  if (parsedFull) return parsedFull
+
+  if (slice) {
+    const repairedSlice = repairJsonControlChars(slice)
+    const parsedSlice = tryParseJsonObject(repairedSlice)
+    if (parsedSlice) return parsedSlice
+  }
+
+  return null
+}
+
+const OPTIMIZE_KNOWN_KEYS = ['title', 'lyrics', 'notes'] as const
+const OPTIMIZE_WRAPPER_RE = /"(?:title|lyrics|notes)"\s*:/
+
+export interface ParsedOptimizeResponse {
+  title: string
+  lyrics: string
+  notes: string
+  /** True when the response was JSON (or a JSON wrapper) rather than raw lyrics. */
+  wasJson: boolean
+}
+
+/**
+ * Hardened parser for the `Suno optimize` pass (`{ title, lyrics, notes }`).
+ * - Strips markdown code fences.
+ * - Repairs unescaped literal newlines/tabs inside quoted strings before retrying `JSON.parse`.
+ * - Falls back to per-key stateful extraction if `JSON.parse` still fails.
+ * - Unescapes any leftover `\"` / `\n` sequences in extracted fields.
+ * - Never leaks raw `{ "title": ... "lyrics": ... "notes": ... }` JSON into `lyrics`.
+ */
+export function parseOptimizeResponse(raw: string): ParsedOptimizeResponse {
+  const cleaned = stripSurroundingCodeFences(raw)
+  const slice = extractBraceSlice(cleaned)
+
+  const parsed = parseHardenedJsonObject(raw)
+  if (parsed) {
+    const rawLyrics = typeof parsed.lyrics === 'string' ? cleanDecodedJsonText(parsed.lyrics).trim() : ''
+    const rawTitle = typeof parsed.title === 'string' ? cleanDecodedJsonText(parsed.title).trim() : ''
+    const rawNotes = typeof parsed.notes === 'string' ? cleanDecodedJsonText(parsed.notes).trim() : ''
+    return {
+      title: rawTitle,
+      lyrics: rawLyrics,
+      notes: rawNotes,
+      wasJson: true,
+    }
+  }
+
+  const target = slice ?? cleaned
+  const looksLikeWrapper =
+    (cleaned.trim().startsWith('{') || slice !== null) && OPTIMIZE_WRAPPER_RE.test(target)
+
+  if (looksLikeWrapper) {
+    const title = (extractQuotedKeyValue(target, 'title', false, OPTIMIZE_KNOWN_KEYS) ?? '').trim()
+    const lyrics = (extractQuotedKeyValue(target, 'lyrics', true, OPTIMIZE_KNOWN_KEYS) ?? '').trim()
+    const notes = (extractQuotedKeyValue(target, 'notes', false, OPTIMIZE_KNOWN_KEYS) ?? '').trim()
+    return {
+      title,
+      lyrics,
+      notes,
+      wasJson: true,
+    }
+  }
+
+  return {
+    title: '',
+    lyrics: cleaned,
+    notes: '',
+    wasJson: false,
+  }
 }
 
 function truncateText(s: string, max: number): string {
@@ -402,6 +704,11 @@ export function formatIdeaPromptBlock(idea: SongIdea): string {
         const safeAudio = audioLines
           .split('\n')
           .filter((l) => !/^Track:|^Album:/i.test(l.trim()))
+          .map((l) =>
+            /^Duration:/i.test(l.trim())
+              ? `${l} (structural pacing context only — NEVER emit duration tokens in Style Prompt)`
+              : l,
+          )
           .join('\n')
         if (safeAudio.trim()) {
           dnaParts.push(`Measured audio (${dna.audioProfile?.source ?? 'catalog'}):\n${safeAudio}`)
@@ -878,7 +1185,7 @@ export class LyricPipeline {
         }
       }
       if (borrow.soundGroove) {
-        const cleanHints = stripReferenceNames(dna.styleSeedHints ?? '', forbidden)
+        const cleanHints = sanitizeStylePrompt(stripReferenceNames(dna.styleSeedHints ?? '', forbidden))
         const soundSeed = cleanHints || getDnaSoundGrooveTags(dna).join(', ')
         if (soundSeed) {
           genreSeed = genreSeed.length === 0 ? soundSeed : `${genreSeed}, ${soundSeed}`
@@ -979,15 +1286,10 @@ export class LyricPipeline {
     let notes = ''
     if (optimizeIndex < startIdx) {
       const optimized = artifacts.optimize_raw ?? ''
-      try {
-        const map = extractJsonObject(optimized)
-        const nextLyrics = asString(map.lyrics)
-        if (nextLyrics.length > 0) lyrics = nextLyrics
-        title = asString(map.title)
-        notes = asString(map.notes)
-      } catch {
-        if (optimized.trim().length > 0) lyrics = stripMarkdownFences(optimized)
-      }
+      const parsedOpt = parseOptimizeResponse(optimized)
+      if (parsedOpt.lyrics.length > 0) lyrics = parsedOpt.lyrics
+      if (parsedOpt.title.length > 0) title = parsedOpt.title
+      if (parsedOpt.notes.length > 0) notes = parsedOpt.notes
       lyrics = LineLockService.restoreLockedLines(lyrics, lockedLines)
       updatePass(optimizeIndex, { status: 'done', output: lyrics, modelUsed: resolvedPrimary })
     } else {
@@ -1007,15 +1309,10 @@ export class LyricPipeline {
       })
       artifacts.optimize_raw = optimized
       emitArtifacts()
-      try {
-        const map = extractJsonObject(optimized)
-        const nextLyrics = asString(map.lyrics)
-        if (nextLyrics.length > 0) lyrics = nextLyrics
-        title = asString(map.title)
-        notes = asString(map.notes)
-      } catch {
-        lyrics = stripMarkdownFences(optimized)
-      }
+      const parsedOpt = parseOptimizeResponse(optimized)
+      if (parsedOpt.lyrics.length > 0) lyrics = parsedOpt.lyrics
+      if (parsedOpt.title.length > 0) title = parsedOpt.title
+      if (parsedOpt.notes.length > 0) notes = parsedOpt.notes
       lyrics = LineLockService.restoreLockedLines(lyrics, lockedLines)
       updatePass(optimizeIndex, {
         status: 'done',
@@ -1027,7 +1324,7 @@ export class LyricPipeline {
 
     // Pass: style (non-fatal if genreSeed exists)
     const styleIndex = index
-    let style = genreSeed
+    let style = sanitizeStylePrompt(genreSeed)
     let exclude = excludeSeed
     try {
       const styleRaw = await runPass({
@@ -1050,16 +1347,16 @@ ${lyrics}`,
       })
       artifacts.style_raw = styleRaw
       emitArtifacts()
-      try {
-        const map = extractJsonObject(styleRaw)
-        const nextStyle = asString(map.style)
-        const nextExclude = sanitizeExcludeStyles(asString(map.exclude_styles))
+      const parsedStyle = parseHardenedJsonObject(styleRaw)
+      if (parsedStyle) {
+        const nextStyle = asString(parsedStyle.style)
+        const nextExclude = sanitizeExcludeStyles(asString(parsedStyle.exclude_styles))
         if (nextStyle.length > 0) style = nextStyle
         if (nextExclude.length > 0) exclude = nextExclude
-      } catch {
-        if (styleRaw.trim().length > 0) style = styleRaw.trim()
+      } else if (styleRaw.trim().length > 0) {
+        style = stripSurroundingCodeFences(styleRaw)
       }
-      style = truncateText(style, 900)
+      style = truncateText(sanitizeStylePrompt(style), 900)
       exclude = truncateText(sanitizeExcludeStyles(exclude), 900)
       updatePass(styleIndex, {
         status: 'done',
@@ -1295,16 +1592,10 @@ ${lyrics}`,
     let notes = ''
     if (optimizeIndex < startIdx) {
       const optimized = artifacts.optimize_raw ?? ''
-      try {
-        const map = extractJsonObject(optimized)
-        const nextLyrics = asString(map.lyrics)
-        if (nextLyrics.length > 0) lyrics = nextLyrics
-        const t = asString(map.title)
-        if (t.length > 0) title = t
-        notes = asString(map.notes)
-      } catch {
-        if (optimized.trim().length > 0) lyrics = stripMarkdownFences(optimized)
-      }
+      const parsedOpt = parseOptimizeResponse(optimized)
+      if (parsedOpt.lyrics.length > 0) lyrics = parsedOpt.lyrics
+      if (parsedOpt.title.length > 0) title = parsedOpt.title
+      if (parsedOpt.notes.length > 0) notes = parsedOpt.notes
       lyrics = LineLockService.restoreLockedLines(lyrics, lockedLines)
       updatePass(optimizeIndex, { status: 'done', output: lyrics, modelUsed: resolvedPrimary })
     } else {
@@ -1329,16 +1620,10 @@ ${lyrics}`,
       })
       artifacts.optimize_raw = optimized
       emitArtifacts()
-      try {
-        const map = extractJsonObject(optimized)
-        const nextLyrics = asString(map.lyrics)
-        if (nextLyrics.length > 0) lyrics = nextLyrics
-        const t = asString(map.title)
-        if (t.length > 0) title = t
-        notes = asString(map.notes)
-      } catch {
-        lyrics = stripMarkdownFences(optimized)
-      }
+      const parsedOpt = parseOptimizeResponse(optimized)
+      if (parsedOpt.lyrics.length > 0) lyrics = parsedOpt.lyrics
+      if (parsedOpt.title.length > 0) title = parsedOpt.title
+      if (parsedOpt.notes.length > 0) notes = parsedOpt.notes
       lyrics = LineLockService.restoreLockedLines(lyrics, lockedLines)
       updatePass(optimizeIndex, { status: 'done', output: lyrics, modelUsed: resolvedPrimary })
     }
@@ -1371,18 +1656,16 @@ ${lyrics}`,
         })
         artifacts.style_raw = styleRaw
         emitArtifacts()
-        try {
-          const map = extractJsonObject(styleRaw)
-          const nextStyle = asString(map.style)
-          const nextExclude = sanitizeExcludeStyles(asString(map.exclude_styles))
+        const parsedStyle = parseHardenedJsonObject(styleRaw)
+        if (parsedStyle) {
+          const nextStyle = asString(parsedStyle.style)
+          const nextExclude = sanitizeExcludeStyles(asString(parsedStyle.exclude_styles))
           if (nextStyle.length > 0) style = nextStyle
           if (nextExclude.length > 0) exclude = nextExclude
-        } catch {
-          if (styleRaw.trim().length > 0 && style.length === 0) {
-            style = styleRaw.trim()
-          }
+        } else if (styleRaw.trim().length > 0 && style.length === 0) {
+          style = stripSurroundingCodeFences(styleRaw)
         }
-        style = truncateText(style, 900)
+        style = truncateText(sanitizeStylePrompt(style), 900)
         exclude = truncateText(sanitizeExcludeStyles(exclude), 900)
         updatePass(styleIndex, {
           status: 'done',
@@ -1602,15 +1885,10 @@ ${lyrics}`,
       0.5,
       false,
     )
-    try {
-      const map = extractJsonObject(optimized)
-      const nextLyrics = asString(map.lyrics)
-      if (nextLyrics.length > 0) lyrics = nextLyrics
-      title = asString(map.title)
-      notes = asString(map.notes)
-    } catch {
-      lyrics = stripMarkdownFences(optimized)
-    }
+    const parsedOpt = parseOptimizeResponse(optimized)
+    if (parsedOpt.lyrics.length > 0) lyrics = parsedOpt.lyrics
+    if (parsedOpt.title.length > 0) title = parsedOpt.title
+    if (parsedOpt.notes.length > 0) notes = parsedOpt.notes
     lyrics = LineLockService.restoreLockedLines(lyrics, lockedLines)
 
     return {
@@ -1865,9 +2143,9 @@ ${lyrics}`,
           : params.result.lyrics
       const nextStyle =
         typeof parsed.stylePrompt === 'string' && parsed.stylePrompt.trim().length > 0
-          ? parsed.stylePrompt.trim()
+          ? sanitizeStylePrompt(parsed.stylePrompt.trim())
           : typeof parsed.style === 'string' && parsed.style.trim().length > 0
-            ? parsed.style.trim()
+            ? sanitizeStylePrompt(parsed.style.trim())
             : params.result.stylePrompt
       const rawExclude =
         typeof parsed.excludeStyles === 'string'
