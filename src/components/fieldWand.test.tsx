@@ -12,6 +12,7 @@ import {
   FieldWandService,
   buildFieldWandUserPrompt,
   normalizeTitleSuggestions,
+  parseFieldWandResponse,
 } from '@/services/fieldWand'
 import { LlmJudge } from '@/services/llmJudge'
 import { LyricPipeline } from '@/services/lyricPipeline'
@@ -826,5 +827,57 @@ describe('Contextual Field Wand, Multi-Field Review & Upgraded AI Review', () =>
     expect(
       screen.getByRole('menuitem', { name: /v3 · AI Review edits \(V1, Pre-Chorus, V2\).*Current/i }),
     ).toBeInTheDocument()
+  })
+
+  it('extracts malformed lyrics wand JSON with literal newlines, escaped quotes, and trailing "} without leaking raw JSON', async () => {
+    const malformedPayload = `{
+  "summary": "Tightened cadence and swapped stiff phrasing for spoken voice.",
+  "text": "[Intro]
+You said \\"call me when you land\\"
+I didn't pick up
+
+[Chorus]
+Still parked by the curb\\nEngine cooling off
+[End]"}`
+
+    const parsed = parseFieldWandResponse(malformedPayload, 'lyrics')
+    expect(parsed.summary).toBe(
+      'Tightened cadence and swapped stiff phrasing for spoken voice.',
+    )
+    expect(parsed.proposedText).toBeDefined()
+    expect(parsed.proposedText!.startsWith('[Intro]')).toBe(true)
+    expect(parsed.proposedText!.endsWith('[End]')).toBe(true)
+    expect(parsed.proposedText).toContain('You said "call me when you land"')
+    expect(parsed.proposedText).toContain('Still parked by the curb\nEngine cooling off')
+    expect(parsed.proposedText).not.toContain('{')
+    expect(parsed.proposedText).not.toContain('}')
+    expect(parsed.proposedText).not.toContain('"summary"')
+    expect(parsed.proposedText).not.toContain('\\"')
+    expect(parsed.proposedText).not.toContain('\\n')
+
+    // Also verify fenced output with prose and unescaped inner quotes still extracts cleanly via FieldWandService
+    const fencedMalformed = `Here is the rewrite:
+\`\`\`json
+{
+  "summary": "Sharper chorus.",
+  "text": "[Intro]
+He said "wait right there"
+[End]"
+}
+\`\`\`
+Hope that helps!`
+
+    const svc = new FieldWandService(fakeClient(fencedMalformed))
+    const serviceResult = await svc.run({
+      field: 'lyrics',
+      currentValue: '[Intro]\nOld line\n[End]',
+    })
+    expect(serviceResult.summary).toBe('Sharper chorus.')
+    expect(serviceResult.proposedText).toBe('[Intro]\nHe said "wait right there"\n[End]')
+
+    // Never fall back to returning a raw JSON wrapper if extraction is impossible
+    expect(() =>
+      parseFieldWandResponse('{ "summary": "Broken payload without text" }', 'lyrics'),
+    ).toThrow(/Could not extract lyrics text/i)
   })
 })
