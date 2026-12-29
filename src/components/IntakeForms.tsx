@@ -128,6 +128,7 @@ export function NewSongIntake({
   const selectedMoods = idea.moods ?? []
   const [favoriteGenres, setFavoriteGenres] = useState<string[]>([])
   const [favoriteMoods, setFavoriteMoods] = useState<string[]>([])
+  const [draftModelId, setDraftModelId] = useState<string>('')
   const [moodPickerOpen, setMoodPickerOpen] = useState(false)
   const [vibeVaultOpen, setVibeVaultOpen] = useState(false)
   const [dnaBusy, setDnaBusy] = useState(false)
@@ -162,11 +163,18 @@ export function NewSongIntake({
       if (!active) return
       setFavoriteGenres(settings.favorite_genres)
       setFavoriteMoods(settings.favorite_moods)
+      setDraftModelId(settings.nanogpt_model)
     })()
     return () => {
       active = false
     }
   }, [])
+
+  const draftModelShortName = useMemo(() => {
+    const trimmed = draftModelId.trim()
+    if (!trimmed) return ''
+    return trimmed.split('/').pop() || trimmed
+  }, [draftModelId])
 
   const favGenreSet = useMemo(() => new Set(favoriteGenres), [favoriteGenres])
   const favMoodSet = useMemo(() => new Set(favoriteMoods), [favoriteMoods])
@@ -374,29 +382,41 @@ export function NewSongIntake({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-start justify-between gap-3 pt-1 pb-1">
-        <div className="min-w-0">
-          <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-amber leading-tight">
-            Tagline
-          </h1>
-          <p className="text-sm text-text-muted mt-1 leading-relaxed">
-            Turn a rough song idea into Suno-ready lyrics and a front-loaded style prompt.
-          </p>
+      <div className="space-y-1 pt-1 pb-1">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-amber leading-tight">
+              Tagline
+            </h1>
+            <p className="text-sm text-text-muted mt-1 leading-relaxed">
+              Turn a rough song idea into Suno-ready lyrics and a front-loaded style prompt.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={running || idea.rawIdea.trim().length === 0}
+            onClick={onSubmit}
+            aria-label="Generate Suno-ready output"
+            title="Generate Suno-ready output"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber text-ink transition-opacity hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer mt-0.5"
+          >
+            {running ? (
+              <Loader2 className="h-5 w-5 animate-spin" />
+            ) : (
+              <Sparkles className="h-5 w-5" />
+            )}
+          </button>
         </div>
-        <button
-          type="button"
-          disabled={running || idea.rawIdea.trim().length === 0}
-          onClick={onSubmit}
-          aria-label="Generate Suno-ready output"
-          title="Generate Suno-ready output"
-          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber text-ink transition-opacity hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer mt-0.5"
-        >
-          {running ? (
-            <Loader2 className="h-5 w-5 animate-spin" />
-          ) : (
-            <Sparkles className="h-5 w-5" />
-          )}
-        </button>
+        {draftModelShortName && (
+          <div className="flex justify-end">
+            <span
+              title={`Active lyric-draft model: ${draftModelId}`}
+              className="font-mono text-[10px] text-text-muted truncate max-w-full"
+            >
+              Drafting: {draftModelShortName}
+            </span>
+          </div>
+        )}
       </div>
 
       <div className="space-y-1.5">

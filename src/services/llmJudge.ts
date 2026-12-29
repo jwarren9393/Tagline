@@ -92,12 +92,22 @@ export function formatJudgeDisplayNotes(result: LlmJudgeSummary): string {
   return lines.join('\n').trim()
 }
 
+export function createReviewId(): string {
+  return `rev_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+}
+
 export function createLlmJudgeResult(summary: LlmJudgeSummary): LlmJudgeResult {
   const pct = summary.maxScore === 0 ? 0 : Math.round((summary.score / summary.maxScore) * 100)
-  return {
+  const reviewedAt = summary.reviewedAt ?? summary.ranAt
+  const normalized: LlmJudgeSummary = {
     ...summary,
+    id: summary.id ?? createReviewId(),
+    reviewedAt,
+  }
+  return {
+    ...normalized,
     label: `AI Review ${pct}%`,
-    toDisplayNotes: () => formatJudgeDisplayNotes(summary),
+    toDisplayNotes: () => formatJudgeDisplayNotes(normalized),
   }
 }
 

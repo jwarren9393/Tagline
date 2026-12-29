@@ -12,15 +12,19 @@ import {
   ORIGINAL_PASTE_LABEL,
   UNSAVED_EDITS_LABEL,
   createVersionSnapshot,
+  dedupeReviews,
   dedupeVersions,
   deleteVersion,
+  formatPastReviewVersionLabel,
   formatRestoredLabel,
   getDescriptiveVersionLabel,
   getInitialVersionLabel,
   keepCurrentOnlyVersion,
   pushVersionSnapshot,
+  resolveVersionReviews,
   selectVersionSnapshot,
   stripRestoredPrefix,
+  summarizeVersionDiff,
 } from '@/services/versionHistory'
 
 describe('diffService & versionHistory', () => {
@@ -320,5 +324,105 @@ Fade on the porch`
     expect(getDescriptiveVersionLabel('Wand: Exclude Styles')).toBe('Exclude wand edit')
     expect(getDescriptiveVersionLabel('Wand: Title')).toBe('Title edit')
     expect(getDescriptiveVersionLabel('Refine whole song')).toBe('Refine whole song')
+  })
+
+  it('summarizeVersionDiff produces concise changed-section and field summaries', () => {
+    const v1 = {
+      label: 'Initial Draft',
+      title: 'Road',
+      lyrics: '[Verse 1]\nA\n\n[Pre-Chorus]\nB\n\n[Chorus]\nC\n\n[Verse 2]\nD',
+      stylePrompt: 'folk',
+      excludeStyles: '',
+    }
+    const v2 = {
+      label: 'AI Review edits',
+      title: 'Road',
+      lyrics: '[Verse 1]\nA\n\n[Pre-Chorus]\nB\n\n[Chorus]\nC2\n\n[Verse 2]\nD2',
+      stylePrompt: 'folk',
+      excludeStyles: '',
+    }
+    const v3 = {
+      label: 'AI Review edits',
+      title: 'Road',
+      lyrics: '[Verse 1]\nA2\n\n[Pre-Chorus]\nB2\n\n[Chorus]\nC2\n\n[Verse 2]\nD3',
+      stylePrompt: 'folk',
+      excludeStyles: '',
+    }
+    const v4 = {
+      label: 'Style wand edit',
+      title: 'Road',
+      lyrics: v3.lyrics,
+      stylePrompt: 'gritty indie folk, brushed snare',
+      excludeStyles: '',
+    }
+
+    expect(summarizeVersionDiff(v1, v2)).toBe('Chorus, V2')
+    expect(summarizeVersionDiff(v2, v3)).toBe('V1, Pre-Chorus, V2')
+    // Style wand edit shouldn't redundantly append "(Style)"
+    expect(summarizeVersionDiff(v3, v4)).toBe('')
+  })
+
+  it('resolveVersionReviews binds reviews by versionId and deduplicates active review out of pastReviews', () => {
+    const r1 = {
+      id: 'rev-1',
+      score: 72,
+      maxScore: 100,
+      summary: 'V1 notes',
+      strengths: ['Warm'],
+      fixes: ['Fix V1'],
+      ranAt: '2026-12-29T01:00:00.000Z',
+      reviewedAt: '2026-12-29T01:00:00.000Z',
+      reviewedVersionId: 'v1',
+      reviewedVersionLabel: 'Initial Draft',
+    }
+    const r2 = {
+      id: 'rev-2',
+      score: 84,
+      maxScore: 100,
+      summary: 'V2 notes',
+      strengths: ['Punchier chorus'],
+      fixes: ['Trim bridge'],
+      ranAt: '2026-12-29T02:00:00.000Z',
+      reviewedAt: '2026-12-29T02:00:00.000Z',
+      reviewedVersionId: 'v2',
+      reviewedVersionLabel: 'AI Review edits',
+    }
+
+    // Even if r2 appears in both llmJudge and reviewHistory, it never duplicates
+    const onV2 = resolveVersionReviews({
+      llmJudge: r2,
+      reviewHistory: [r2, r1],
+      activeVersionId: 'v2',
+    })
+    expect(onV2.activeReview?.id).toBe('rev-2')
+    expect(onV2.pastReviews.map((r) => r.id)).toEqual(['rev-1'])
+
+    // On v3 (no review yet), activeReview is null and both r2 & r1 are in pastReviews
+    const onV3 = resolveVersionReviews({
+      llmJudge: r2,
+      reviewHistory: [r1],
+      activeVersionId: 'v3',
+    })
+    expect(onV3.activeReview).toBeNull()
+    expect(onV3.pastReviews.map((r) => r.id)).toEqual(['rev-2', 'rev-1'])
+
+    // dedupeReviews merges appliedAt when duplicate exists
+    const merged = dedupeReviews([r1, { ...r1, appliedAt: '2026-12-29T01:05:00.000Z' }])
+    expect(merged).toHaveLength(1)
+    expect(merged[0].appliedAt).toBe('2026-12-29T01:05:00.000Z')
+
+    const versions = [
+      createVersionSnapshot({
+        id: 'v1',
+        label: 'Initial Draft',
+        result: { title: 'T', lyrics: 'A', stylePrompt: 's', excludeStyles: '' },
+      }),
+      createVersionSnapshot({
+        id: 'v2',
+        label: 'AI Review edits',
+        result: { title: 'T', lyrics: 'B', stylePrompt: 's', excludeStyles: '' },
+      }),
+    ]
+    expect(formatPastReviewVersionLabel(r2, versions)).toBe('v2 (AI Review edits)')
   })
 })

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   BookmarkPlus,
   ChevronDown,
@@ -39,8 +39,11 @@ import {
 import { db } from '@/db/taglineDb'
 import { SunoLimits, type SunoCharGauge } from '@/services/sunoLimits'
 import {
+  collectSessionReviews,
   getDescriptiveVersionLabel,
+  getReviewForVersion,
   isSameResultSnapshot,
+  summarizeVersionDiff,
 } from '@/services/versionHistory'
 import type {
   GenerationResult,
@@ -120,7 +123,7 @@ export function ResultsWorkspace({
   busyAction,
 }: ResultsWorkspaceProps) {
   const { result, idea } = session
-  const versions = session.versions ?? []
+  const versions = useMemo(() => session.versions ?? [], [session.versions])
   const tags = session.tags ?? []
   const isRescue = idea.mode === 'rescue' || Boolean(idea.rescue)
 
@@ -167,6 +170,17 @@ export function ResultsWorkspace({
   const lyricsGauge = SunoLimits.evaluateLyrics(result.lyrics)
   const styleGauge = SunoLimits.evaluateStyle(result.stylePrompt)
   const excludeGauge = SunoLimits.evaluateExclude(result.excludeStyles)
+
+  const allSessionReviews = useMemo(
+    () => collectSessionReviews(result.llmJudge, session.reviewHistory),
+    [result.llmJudge, session.reviewHistory],
+  )
+  const activeVersionIndex = useMemo(
+    () => versions.findIndex((v) => isSameResultSnapshot(v, result)),
+    [versions, result],
+  )
+  const activeVersion = activeVersionIndex >= 0 ? versions[activeVersionIndex] : null
+  const activeVersionNumber = activeVersionIndex >= 0 ? activeVersionIndex + 1 : null
 
   const showNotice = (msg: string) => {
     setNotice(msg)
@@ -377,11 +391,18 @@ export function ResultsWorkspace({
                   <div
                     role="menu"
                     aria-label="Saved versions"
-                    className="absolute right-0 mt-2 w-72 max-w-[85vw] z-30 rounded-xl border border-line bg-ink-elevated shadow-xl p-2 space-y-2"
+                    className="absolute right-0 mt-2 w-80 max-w-[90vw] z-30 rounded-xl border border-line bg-ink-elevated shadow-xl p-2 space-y-2"
                   >
                     <ul className="max-h-64 overflow-y-auto space-y-1">
                       {versions.map((v, i) => {
                         const isCurrent = isSameResultSnapshot(v, result)
+                        const diffSummary = i > 0 ? summarizeVersionDiff(versions[i - 1], v) : ''
+                        const displayLabel = diffSummary ? `${v.label} (${diffSummary})` : v.label
+                        const versionReview = getReviewForVersion(allSessionReviews, v.id)
+                        const reviewScore =
+                          versionReview && versionReview.maxScore > 0
+                            ? Math.round((versionReview.score / versionReview.maxScore) * 100)
+                            : null
                         return (
                           <li
                             key={v.id}
@@ -400,8 +421,16 @@ export function ResultsWorkspace({
                             >
                               <div className="flex items-center gap-1.5 min-w-0">
                                 <span className="font-medium text-text truncate">
-                                  {i + 1}. {v.label}
+                                  v{i + 1} · {displayLabel}
                                 </span>
+                                {reviewScore !== null && (
+                                  <span
+                                    title={`AI Review score: ${reviewScore}%`}
+                                    className="shrink-0 rounded-full border border-line bg-ink-soft px-1.5 py-0.5 font-mono text-[10px] font-medium text-text-muted leading-none"
+                                  >
+                                    {reviewScore}
+                                  </span>
+                                )}
                                 {isCurrent && (
                                   <span className="shrink-0 rounded-full border border-mint/40 bg-mint/15 px-1.5 py-0.5 text-[10px] font-semibold text-mint leading-none">
                                     Current
@@ -733,6 +762,9 @@ export function ResultsWorkspace({
       <EvalPanel
         llmJudge={result.llmJudge}
         reviewHistory={session.reviewHistory}
+        versions={versions}
+        activeVersionId={activeVersion?.id ?? null}
+        activeVersionNumber={activeVersionNumber}
         currentStyle={result.stylePrompt}
         currentExclude={result.excludeStyles}
         judgeRunning={busyAction === 'judge'}

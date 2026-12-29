@@ -85,6 +85,9 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     })
 
     const splitToggle = screen.getByRole('switch', { name: 'Split-Model Mode' })
+    expect(
+      screen.getByText(/Keep a fast model \(like DeepSeek Flash\) for Style, DNA, Rhymes & Glossary/i),
+    ).toBeInTheDocument()
     await user.click(splitToggle)
     await waitFor(async () => {
       expect((await getSettings()).nanogpt_split_model_enabled).toBe(true)
@@ -822,7 +825,7 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     const versionsBtn = screen.getByRole('button', { name: 'Version history' })
     expect(versionsBtn).toHaveTextContent('Versions (1)')
     await user.click(versionsBtn)
-    expect(screen.getByRole('menuitem', { name: /1\. Original paste/i })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /v1 · Original paste/i })).toBeInTheDocument()
   })
 
   it('saves untouched blank session paste as Original paste when accepting an AI edit', async () => {
@@ -870,8 +873,8 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
       const versionsBtn = screen.getByRole('button', { name: 'Version history' })
       expect(versionsBtn).toHaveTextContent('Versions (2)')
       await user.click(versionsBtn)
-      expect(screen.getByRole('menuitem', { name: /1\. Original paste/i })).toBeInTheDocument()
-      expect(screen.getByRole('menuitem', { name: /2\. Lyrics wand edit.*Current/i })).toBeInTheDocument()
+      expect(screen.getByRole('menuitem', { name: /v1 · Original paste/i })).toBeInTheDocument()
+      expect(screen.getByRole('menuitem', { name: /v2 · Lyrics wand edit.*Current/i })).toBeInTheDocument()
 
       const stored = await db.sessions.toArray()
       expect(stored).toHaveLength(1)
@@ -962,7 +965,7 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     const versionsBtn = screen.getByRole('button', { name: 'Version history' })
     expect(versionsBtn).toHaveTextContent('Versions (1)')
     await user.click(versionsBtn)
-    expect(screen.getByRole('menuitem', { name: /1\. Original paste/i })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /v1 · Original paste/i })).toBeInTheDocument()
 
     const stored = await db.sessions.toArray()
     expect(stored.some((s) => s.id === 'prior-session-1')).toBe(true)
@@ -1374,5 +1377,30 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     expect(screen.getByText('App & storage')).toBeInTheDocument()
     expect(screen.queryByText('Inspiration DNA')).not.toBeInTheDocument()
     expect(screen.queryByText('On intake')).not.toBeInTheDocument()
+  })
+
+  it('displays the active lyric-draft model short name near Generate on New', async () => {
+    await db.kv.put({
+      key: 'app_settings',
+      value: {
+        nanogpt_model: 'deepseek/deepseek-v4-flash-latest',
+        nanogpt_use_subscription: true,
+        nanogpt_split_model_enabled: false,
+        nanogpt_fast_model: '',
+        favorite_models: [],
+        favorite_genres: [],
+        favorite_moods: [],
+      },
+    })
+
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('Drafting: deepseek-v4-flash-latest')).toBeInTheDocument()
+    })
   })
 })

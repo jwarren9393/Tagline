@@ -15,6 +15,8 @@ export interface PendingSongChange {
   proposedResult: GenerationResult
   /** True when this pending change originated from the AI Review panel. */
   fromAiReview?: boolean
+  /** Optional ID of the AI Review whose suggestions are being applied. */
+  sourceReviewId?: string
   /** Optional 3–5 title options rendered as clickable chips so user picks one before Accept. */
   titleSuggestions?: readonly string[]
   /** Optional single-field text diff for non-session fields (e.g., `New` tab Song idea). */

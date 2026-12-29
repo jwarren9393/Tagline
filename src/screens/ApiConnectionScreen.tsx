@@ -548,6 +548,10 @@ export function ApiConnectionScreen() {
             </button>
           </div>
 
+          <p className="text-[11px] text-text-muted leading-relaxed">
+            Tip: Keep a fast model (like DeepSeek Flash) for Style, DNA, Rhymes &amp; Glossary, and pick a stronger creative model for Lyric Drafting/Rewrites for richer, less generic lyrics.
+          </p>
+
           {settings.nanogpt_split_model_enabled && (
             <div className="rounded-xl border border-line bg-ink-soft p-3.5 space-y-2.5">
               <div className="flex items-start justify-between gap-2">

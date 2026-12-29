@@ -161,6 +161,8 @@ export interface SongVersion {
   readonly excludeStyles: string
   readonly notes?: string
   readonly source?: 'initial' | 'edit' | 'refine' | 'section' | 'chat' | 'ab' | 'revert' | 'rescue'
+  /** Optional ID of the AI Review whose accepted suggestions created this version. */
+  readonly sourceReviewId?: string
 }
 
 export interface AbVariant {
@@ -177,6 +179,8 @@ export interface AbVariant {
 }
 
 export interface LlmJudgeSummary {
+  /** Stable identifier for deduplicating and binding reviews to versions. */
+  readonly id?: string
   readonly score: number
   readonly maxScore: number
   readonly summary: string
@@ -186,6 +190,12 @@ export interface LlmJudgeSummary {
   readonly excludeRewrite?: string
   readonly titleSuggestions?: readonly string[]
   readonly ranAt: string
+  /** ISO timestamp when this review was created (aliases `ranAt` for version-bound reviews). */
+  readonly reviewedAt?: string
+  /** ID of the SongVersion this review evaluated. */
+  readonly reviewedVersionId?: string
+  /** Human-readable label of the SongVersion this review evaluated. */
+  readonly reviewedVersionLabel?: string
   /** ISO timestamp when suggestions from this review were accepted & applied. */
   readonly appliedAt?: string
 }

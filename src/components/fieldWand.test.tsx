@@ -284,6 +284,7 @@ describe('Contextual Field Wand, Multi-Field Review & Upgraded AI Review', () =>
       excludeRewrite: 'glossy pop, autotune',
       pickedTitle: 'Second Gear',
       titleSuggestions: ['Porch Light', 'Second Gear', 'Wrong Exit'],
+      sourceReviewId: expect.any(String),
     })
   })
 
@@ -654,14 +655,16 @@ describe('Contextual Field Wand, Multi-Field Review & Upgraded AI Review', () =>
     })
 
     const judgeSpy = vi.spyOn(LlmJudge.prototype, 'judge').mockResolvedValue({
+      id: 'rev-v1-second',
       score: 86,
       maxScore: 100,
-      label: 'AI Review: 86/100',
+      label: 'AI Review 86%',
       summary: 'Second review.',
       strengths: ['Tighter imagery'],
       fixes: ['Swap final rhyme'],
       styleRewrite: 'warm indie folk, brushed snare',
       ranAt: '2026-12-29T02:00:00.000Z',
+      reviewedAt: '2026-12-29T02:00:00.000Z',
       toDisplayNotes: () => 'Second review.',
     })
 
@@ -680,11 +683,13 @@ describe('Contextual Field Wand, Multi-Field Review & Upgraded AI Review', () =>
       expect(screen.getByRole('button', { name: 'Re-run AI Review' })).toBeInTheDocument()
     })
 
-    // Re-running AI Review archives the first review into Past reviews (1)
+    // Re-running AI Review archives the first review into Past reviews (1) without duplicating active review
     await user.click(screen.getByRole('button', { name: 'Re-run AI Review' }))
     await waitFor(() => {
       expect(screen.getByText('Second review.')).toBeInTheDocument()
     })
+    expect(screen.getByText('86%')).toBeInTheDocument()
+    expect(screen.getByText(/v1 · /)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Past reviews \(1\)/i })).toBeInTheDocument()
 
     // Uncheck lyric fix, select Style rewrite only, and apply -> direct ReviewChangesSheet
@@ -696,24 +701,130 @@ describe('Contextual Field Wand, Multi-Field Review & Upgraded AI Review', () =>
     })
     await user.click(screen.getByRole('button', { name: 'Accept' }))
 
-    // Stale banner appears immediately after Accept
+    // Newly created v2 starts cleanly ready for a fresh AI Review while v1's reviews live in Past reviews
+    await waitFor(() => {
+      expect(screen.getByText(/No AI Review for/i)).toBeInTheDocument()
+    })
+    expect(screen.getByRole('button', { name: 'Run AI Review' })).toBeInTheDocument()
+    const pastToggle = screen.getByRole('button', { name: /Past reviews \(2\)/i })
+    await user.click(pastToggle)
+    expect(
+      screen.getByRole('button', { name: /86\/100 · v1 \(Original paste\)/i }),
+    ).toBeInTheDocument()
+
+    // Versions popover has v1 (with 86 score badge) + v2 AI Review edits (Style) with Current badge
+    const versionsBtn = screen.getByRole('button', { name: 'Version history' })
+    expect(versionsBtn).toHaveTextContent('Versions (2)')
+    await user.click(versionsBtn)
+    expect(screen.getByRole('menuitem', { name: /v1 · Original paste.*86/i })).toBeInTheDocument()
+    expect(
+      screen.getByRole('menuitem', { name: /v2 · AI Review edits \(Style\).*Current/i }),
+    ).toBeInTheDocument()
+
+    // Switching back to v1 shows v1's bound review (with Applied banner) and deduplicates Past reviews back to 1
+    await user.click(screen.getByRole('menuitem', { name: /v1 · Original paste/i }))
+    expect(screen.getByRole('button', { name: 'Version history' })).toHaveTextContent('Versions (2)')
     await waitFor(() => {
       expect(
         screen.getByText('Applied — these notes are from before your last edit'),
       ).toBeInTheDocument()
     })
+    expect(screen.getByText('Second review.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Past reviews \(1\)/i })).toBeInTheDocument()
 
-    // Versions popover has Original paste + AI Review edits (with Current badge)
-    const versionsBtn = screen.getByRole('button', { name: 'Version history' })
-    expect(versionsBtn).toHaveTextContent('Versions (2)')
-    await user.click(versionsBtn)
-    expect(screen.getByRole('menuitem', { name: /1\. Original paste/i })).toBeInTheDocument()
-    expect(screen.getByRole('menuitem', { name: /2\. AI Review edits.*Current/i })).toBeInTheDocument()
-
-    // Switching back to Original paste does NOT create a duplicate "Before restore" entry
-    await user.click(screen.getByRole('menuitem', { name: /1\. Original paste/i }))
-    expect(screen.getByRole('button', { name: 'Version history' })).toHaveTextContent('Versions (2)')
+    // Stored v2 version carries sourceReviewId from v1's review
+    const stored = await db.sessions.get('rev-hist-1')
+    expect(stored?.versions?.[1]?.sourceReviewId).toBe('rev-v1-second')
 
     judgeSpy.mockRestore()
+  })
+
+  it('shows section-level diff summaries and review score badges on sequential Versions (N) rows', async () => {
+    const user = userEvent.setup()
+    await db.sessions.put({
+      id: 'ver-diff-1',
+      createdAt: '2026-12-29T01:00:00.000Z',
+      updatedAt: '2026-12-29T03:00:00.000Z',
+      idea: { rawIdea: 'Highway', mode: 'generate' },
+      result: {
+        title: 'Gravel Road',
+        lyrics: '[Verse 1]\nNew V1 line\n\n[Pre-Chorus]\nNew pre line\n\n[Chorus]\nUpdated hook\n\n[Verse 2]\nNew V2 line',
+        stylePrompt: 'indie folk, dry vocal',
+        excludeStyles: '',
+        llmJudge: null,
+      },
+      reviewHistory: [
+        {
+          id: 'rev-v2',
+          score: 78,
+          maxScore: 100,
+          summary: 'V2 critique.',
+          strengths: ['Good hook'],
+          fixes: ['Tighten V1'],
+          ranAt: '2026-12-29T02:15:00.000Z',
+          reviewedAt: '2026-12-29T02:15:00.000Z',
+          reviewedVersionId: 'ver-2',
+          reviewedVersionLabel: 'AI Review edits',
+        },
+      ],
+      versions: [
+        {
+          id: 'ver-1',
+          label: 'Initial Draft',
+          createdAt: '2026-12-29T01:00:00.000Z',
+          title: 'Gravel Road',
+          lyrics: '[Verse 1]\nOld V1 line\n\n[Pre-Chorus]\nOld pre line\n\n[Chorus]\nOld hook\n\n[Verse 2]\nOld V2 line',
+          stylePrompt: 'indie folk, dry vocal',
+          excludeStyles: '',
+          source: 'initial',
+        },
+        {
+          id: 'ver-2',
+          label: 'AI Review edits',
+          createdAt: '2026-12-29T02:00:00.000Z',
+          title: 'Gravel Road',
+          lyrics: '[Verse 1]\nOld V1 line\n\n[Pre-Chorus]\nOld pre line\n\n[Chorus]\nUpdated hook\n\n[Verse 2]\nMid V2 line',
+          stylePrompt: 'indie folk, dry vocal',
+          excludeStyles: '',
+          source: 'refine',
+        },
+        {
+          id: 'ver-3',
+          label: 'AI Review edits',
+          createdAt: '2026-12-29T03:00:00.000Z',
+          title: 'Gravel Road',
+          lyrics: '[Verse 1]\nNew V1 line\n\n[Pre-Chorus]\nNew pre line\n\n[Chorus]\nUpdated hook\n\n[Verse 2]\nNew V2 line',
+          stylePrompt: 'indie folk, dry vocal',
+          excludeStyles: '',
+          source: 'refine',
+          sourceReviewId: 'rev-v2',
+        },
+      ],
+      tags: [],
+    })
+
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    )
+
+    await user.click(screen.getByRole('link', { name: 'History' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Gravel Road' })).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole('button', { name: 'Gravel Road' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Version history' })).toHaveTextContent('Versions (3)')
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Version history' }))
+    expect(screen.getByRole('menuitem', { name: /v1 · Initial Draft/i })).toBeInTheDocument()
+    expect(
+      screen.getByRole('menuitem', { name: /v2 · AI Review edits \(Chorus, V2\).*78/i }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('menuitem', { name: /v3 · AI Review edits \(V1, Pre-Chorus, V2\).*Current/i }),
+    ).toBeInTheDocument()
   })
 })

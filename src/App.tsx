@@ -17,7 +17,7 @@ import { SettingsScreen } from '@/screens/SettingsScreen'
 import { HistoryScreen } from '@/screens/HistoryScreen'
 import { SongwritingScreen } from '@/screens/SongwritingScreen'
 import { InspirationDnaService } from '@/services/inspirationDnaService'
-import { buildJudgeRefineMessage, LlmJudge } from '@/services/llmJudge'
+import { buildJudgeRefineMessage, createReviewId, LlmJudge } from '@/services/llmJudge'
 import { LyricPipeline } from '@/services/lyricPipeline'
 import type { ReviewApplySelection } from '@/components/EvalPanel'
 import {
@@ -28,12 +28,16 @@ import { promptEval } from '@/services/promptEval'
 import {
   ORIGINAL_PASTE_LABEL,
   UNSAVED_EDITS_LABEL,
+  collectSessionReviews,
   createVersionSnapshot,
+  dedupeReviews,
   dedupeVersions,
   deleteVersion,
   didVersionsChange,
   getDescriptiveVersionLabel,
   getInitialVersionLabel,
+  getReviewForVersion,
+  getReviewIdentityKey,
   isSameResultSnapshot,
   keepCurrentOnlyVersion,
   pushVersionSnapshot,
@@ -734,22 +738,66 @@ export default function App() {
       nextVersions = pushVersionSnapshot(nextVersions, unsavedSnap)
     }
 
-    const nextResult: GenerationResult =
-      change.fromAiReview && prevResult.llmJudge
-        ? {
-            ...change.proposedResult,
-            llmJudge: {
-              ...prevResult.llmJudge,
-              appliedAt: now,
-            },
-          }
-        : change.proposedResult
+    const prevVersion =
+      nextVersions.find((v) => isSameResultSnapshot(v, prevResult)) ?? null
+    const allReviews = collectSessionReviews(
+      prevResult.llmJudge,
+      activeSession.reviewHistory,
+    )
+
+    let nextReviewHistory = activeSession.reviewHistory ?? []
+    let stampedSourceReviewId = change.sourceReviewId
+
+    if (change.fromAiReview) {
+      const matchedReview =
+        (change.sourceReviewId
+          ? allReviews.find((r) => r.id === change.sourceReviewId)
+          : null) ??
+        (prevVersion ? getReviewForVersion(allReviews, prevVersion.id) : null) ??
+        prevResult.llmJudge ??
+        null
+
+      if (matchedReview) {
+        const appliedReview = {
+          ...matchedReview,
+          id: matchedReview.id ?? createReviewId(),
+          reviewedAt: matchedReview.reviewedAt ?? matchedReview.ranAt,
+          reviewedVersionId: matchedReview.reviewedVersionId ?? prevVersion?.id,
+          reviewedVersionLabel: matchedReview.reviewedVersionLabel ?? prevVersion?.label,
+          appliedAt: now,
+        }
+        stampedSourceReviewId = appliedReview.id
+        const appliedKey = getReviewIdentityKey(appliedReview)
+        nextReviewHistory = dedupeReviews(
+          [
+            appliedReview,
+            ...allReviews.filter((r) => getReviewIdentityKey(r) !== appliedKey),
+          ],
+          10,
+        )
+      }
+    } else if (prevResult.llmJudge) {
+      const archivedPrev = {
+        ...prevResult.llmJudge,
+        id: prevResult.llmJudge.id ?? createReviewId(),
+        reviewedAt: prevResult.llmJudge.reviewedAt ?? prevResult.llmJudge.ranAt,
+        reviewedVersionId: prevResult.llmJudge.reviewedVersionId ?? prevVersion?.id,
+        reviewedVersionLabel: prevResult.llmJudge.reviewedVersionLabel ?? prevVersion?.label,
+      }
+      nextReviewHistory = dedupeReviews([archivedPrev, ...nextReviewHistory], 10)
+    }
+
+    const nextResult: GenerationResult = {
+      ...change.proposedResult,
+      llmJudge: null,
+    }
 
     const appliedVersion = createVersionSnapshot({
       result: nextResult,
       label: getDescriptiveVersionLabel(change.label),
       source: change.source,
       createdAt: now,
+      sourceReviewId: change.fromAiReview ? stampedSourceReviewId : undefined,
     })
     nextVersions = pushVersionSnapshot(nextVersions, appliedVersion)
 
@@ -762,6 +810,7 @@ export default function App() {
       idea: nextIdea,
       result: nextResult,
       evalSummary: promptEval.evaluateResult(nextResult),
+      reviewHistory: nextReviewHistory,
       versions: nextVersions,
     }
     setActiveSession(updated)
@@ -782,26 +831,57 @@ export default function App() {
         result: activeSession.result,
       })
       const MAX_REVIEW_HISTORY = 10
-      const prevJudge = activeSession.result.llmJudge
-      const nextReviewHistory = prevJudge
-        ? [prevJudge, ...(activeSession.reviewHistory ?? [])].slice(0, MAX_REVIEW_HISTORY)
-        : activeSession.reviewHistory ?? []
       const now = new Date().toISOString()
+
+      let nextVersions = activeSession.versions ?? []
+      if (nextVersions.length === 0 && hasSessionContent(activeSession.result)) {
+        nextVersions = [
+          createVersionSnapshot({
+            result: activeSession.result,
+            label: getInitialVersionLabel(activeSession.idea),
+            source: activeSession.idea.mode === 'rescue' ? 'rescue' : 'initial',
+            createdAt: activeSession.createdAt || now,
+          }),
+        ]
+      }
+      const activeVersion =
+        nextVersions.find((v) => isSameResultSnapshot(v, activeSession.result)) ?? null
+
+      const newReview = {
+        id: judged.id ?? createReviewId(),
+        score: judged.score,
+        maxScore: judged.maxScore,
+        summary: judged.summary,
+        strengths: judged.strengths,
+        fixes: judged.fixes,
+        ...(judged.styleRewrite ? { styleRewrite: judged.styleRewrite } : {}),
+        ...(judged.excludeRewrite ? { excludeRewrite: judged.excludeRewrite } : {}),
+        ...(judged.titleSuggestions && judged.titleSuggestions.length > 0
+          ? { titleSuggestions: judged.titleSuggestions }
+          : {}),
+        ranAt: judged.ranAt,
+        reviewedAt: judged.reviewedAt ?? judged.ranAt,
+        ...(activeVersion
+          ? {
+              reviewedVersionId: activeVersion.id,
+              reviewedVersionLabel: activeVersion.label,
+            }
+          : {}),
+      }
+
+      const prevJudge = activeSession.result.llmJudge
+      const newReviewKey = getReviewIdentityKey(newReview)
+      const nextReviewHistory = dedupeReviews(
+        [
+          ...(prevJudge ? [prevJudge] : []),
+          ...(activeSession.reviewHistory ?? []),
+        ].filter((r) => getReviewIdentityKey(r) !== newReviewKey),
+        MAX_REVIEW_HISTORY,
+      )
+
       const nextResult: GenerationResult = {
         ...activeSession.result,
-        llmJudge: {
-          score: judged.score,
-          maxScore: judged.maxScore,
-          summary: judged.summary,
-          strengths: judged.strengths,
-          fixes: judged.fixes,
-          ...(judged.styleRewrite ? { styleRewrite: judged.styleRewrite } : {}),
-          ...(judged.excludeRewrite ? { excludeRewrite: judged.excludeRewrite } : {}),
-          ...(judged.titleSuggestions && judged.titleSuggestions.length > 0
-            ? { titleSuggestions: judged.titleSuggestions }
-            : {}),
-          ranAt: judged.ranAt,
-        },
+        llmJudge: newReview,
       }
       const updated: GenerationSession = {
         ...activeSession,
@@ -810,6 +890,7 @@ export default function App() {
         result: nextResult,
         evalSummary: promptEval.evaluateResult(nextResult),
         reviewHistory: nextReviewHistory,
+        versions: nextVersions,
       }
       setActiveSession(updated)
       if (hasSessionContent(updated.result) || (updated.versions?.length ?? 0) > 0) {
@@ -977,7 +1058,7 @@ export default function App() {
 
   async function handleApplyReviewSelection(selection: ReviewApplySelection): Promise<void> {
     if (!activeSession || busyAction) return
-    const { fixes, styleRewrite, excludeRewrite, pickedTitle, titleSuggestions } = selection
+    const { fixes, styleRewrite, excludeRewrite, pickedTitle, titleSuggestions, sourceReviewId } = selection
 
     // Direct field-only selection (no lyric rewrite needed) -> open ReviewChangesSheet immediately.
     if (fixes.length === 0) {
@@ -992,6 +1073,7 @@ export default function App() {
         label: 'AI Review edits',
         source: 'refine',
         fromAiReview: true,
+        sourceReviewId,
         baseResult: activeSession.result,
         proposedResult,
         titleSuggestions: pickedTitle ? titleSuggestions : undefined,
@@ -1028,6 +1110,7 @@ export default function App() {
           label: 'AI Review edits',
           source: 'refine',
           fromAiReview: true,
+          sourceReviewId,
           baseResult: activeSession.result,
           proposedResult: merged,
           titleSuggestions: pickedTitle ? titleSuggestions : undefined,

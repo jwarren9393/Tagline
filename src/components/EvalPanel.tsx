@@ -2,7 +2,13 @@ import { useMemo, useState } from 'react'
 import { Check, ChevronDown, ChevronUp, Loader2, Sparkles, Wand2 } from 'lucide-react'
 import { normalizeTitleSuggestions } from '@/services/fieldWand'
 import { normalizeJudgeItems } from '@/services/llmJudge'
-import type { LlmJudgeSummary } from '@/types/tagline'
+import {
+  formatPastReviewVersionLabel,
+  formatVersionTag,
+  getReviewIdentityKey,
+  resolveVersionReviews,
+} from '@/services/versionHistory'
+import type { LlmJudgeSummary, SongVersion } from '@/types/tagline'
 
 export interface ReviewApplySelection {
   fixes: string[]
@@ -10,11 +16,15 @@ export interface ReviewApplySelection {
   excludeRewrite?: string
   pickedTitle?: string
   titleSuggestions?: readonly string[]
+  sourceReviewId?: string
 }
 
 interface EvalPanelProps {
   llmJudge?: LlmJudgeSummary | null
   reviewHistory?: readonly LlmJudgeSummary[]
+  versions?: readonly SongVersion[]
+  activeVersionId?: string | null
+  activeVersionNumber?: number | null
   currentStyle?: string
   currentExclude?: string
   judgeRunning?: boolean
@@ -41,6 +51,9 @@ function formatReviewTimestamp(iso: string): string {
 export function EvalPanel({
   llmJudge,
   reviewHistory = [],
+  versions,
+  activeVersionId,
+  activeVersionNumber,
   currentStyle,
   currentExclude,
   judgeRunning = false,
@@ -56,35 +69,60 @@ export function EvalPanel({
   const [pastOpen, setPastOpen] = useState(false)
   const [expandedPastKey, setExpandedPastKey] = useState<string | null>(null)
 
+  const { activeReview, pastReviews } = useMemo(
+    () =>
+      resolveVersionReviews({
+        llmJudge,
+        reviewHistory,
+        activeVersionId,
+      }),
+    [llmJudge, reviewHistory, activeVersionId],
+  )
+
+  const activeVersionTag =
+    activeVersionNumber !== null && activeVersionNumber !== undefined
+      ? `v${activeVersionNumber}`
+      : formatVersionTag(versions, activeVersionId)
+
+  const activeReviewVersionTag = activeReview?.reviewedVersionId
+    ? formatVersionTag(versions, activeReview.reviewedVersionId) ??
+      activeReview.reviewedVersionLabel ??
+      activeVersionTag
+    : activeVersionTag
+
+  const activeReviewTs = activeReview
+    ? formatReviewTimestamp(activeReview.reviewedAt ?? activeReview.ranAt)
+    : ''
+
   const strengths = useMemo(
-    () => normalizeJudgeItems(llmJudge?.strengths),
-    [llmJudge?.strengths],
+    () => normalizeJudgeItems(activeReview?.strengths),
+    [activeReview?.strengths],
   )
   const fixes = useMemo(
-    () => normalizeJudgeItems(llmJudge?.fixes),
-    [llmJudge?.fixes],
+    () => normalizeJudgeItems(activeReview?.fixes),
+    [activeReview?.fixes],
   )
   const titleSuggestions = useMemo(
-    () => normalizeTitleSuggestions(llmJudge?.titleSuggestions, 5),
-    [llmJudge?.titleSuggestions],
+    () => normalizeTitleSuggestions(activeReview?.titleSuggestions, 5),
+    [activeReview?.titleSuggestions],
   )
 
   const styleRewrite = useMemo(() => {
-    const candidate = llmJudge?.styleRewrite?.trim()
+    const candidate = activeReview?.styleRewrite?.trim()
     if (!candidate) return undefined
     if (currentStyle !== undefined && candidate === currentStyle.trim()) return undefined
     return candidate
-  }, [llmJudge?.styleRewrite, currentStyle])
+  }, [activeReview?.styleRewrite, currentStyle])
 
   const excludeRewrite = useMemo(() => {
-    const candidate = llmJudge?.excludeRewrite?.trim()
+    const candidate = activeReview?.excludeRewrite?.trim()
     if (!candidate) return undefined
     if (currentExclude !== undefined && candidate === currentExclude.trim()) return undefined
     return candidate
-  }, [llmJudge?.excludeRewrite, currentExclude])
+  }, [activeReview?.excludeRewrite, currentExclude])
 
-  const isApplied = Boolean(llmJudge?.appliedAt)
-  const selectionKey = `${llmJudge?.ranAt ?? ''}:${llmJudge?.appliedAt ?? ''}:${fixes.length}:${styleRewrite ?? ''}:${excludeRewrite ?? ''}:${titleSuggestions.join('|')}`
+  const isApplied = Boolean(activeReview?.appliedAt)
+  const selectionKey = `${activeReview?.id ?? ''}:${activeReview?.reviewedAt ?? activeReview?.ranAt ?? ''}:${activeReview?.appliedAt ?? ''}:${fixes.length}:${styleRewrite ?? ''}:${excludeRewrite ?? ''}:${titleSuggestions.join('|')}`
 
   const [internalState, setInternalState] = useState<{
     key: string
@@ -184,6 +222,7 @@ export function EvalPanel({
         excludeRewrite: includeExclude ? excludeRewrite : undefined,
         pickedTitle: pickedTitle ?? undefined,
         titleSuggestions: pickedTitle ? titleSuggestions : undefined,
+        ...(activeReview?.id ? { sourceReviewId: activeReview.id } : {}),
       })
       return
     }
@@ -193,8 +232,8 @@ export function EvalPanel({
   const canRenderApply = Boolean(onApplySelection || onApplySelected)
 
   const pct =
-    llmJudge && llmJudge.maxScore > 0
-      ? Math.round((llmJudge.score / llmJudge.maxScore) * 100)
+    activeReview && activeReview.maxScore > 0
+      ? Math.round((activeReview.score / activeReview.maxScore) * 100)
       : null
 
   const scoreColor =
@@ -214,20 +253,29 @@ export function EvalPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2.5 min-w-0">
           {pct !== null && (
-            <span className={`rounded-md border px-2 py-0.5 text-sm font-semibold ${scoreColor}`}>
+            <span className={`rounded-md border px-2 py-0.5 text-sm font-semibold shrink-0 ${scoreColor}`}>
               {pct}%
             </span>
           )}
           <div className="min-w-0">
-            <div className="text-sm font-semibold text-text">AI Review</div>
-            <div className="text-[11px] text-text-muted">
-              Critique, Style/Exclude rewrites &amp; title ideas
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-sm font-semibold text-text">AI Review</span>
+              {activeReview && (activeReviewVersionTag || activeReviewTs) && (
+                <span className="font-mono text-[11px] text-text-muted">
+                  {[activeReviewVersionTag, activeReviewTs].filter(Boolean).join(' · ')}
+                </span>
+              )}
             </div>
+            {!activeReview && (
+              <div className="text-[11px] text-text-muted">
+                Critique, Style/Exclude rewrites &amp; title ideas
+              </div>
+            )}
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {hasAnyActionable && canRenderApply && (
+          {activeReview && hasAnyActionable && canRenderApply && (
             <button
               type="button"
               disabled={totalSelectedCount === 0 || applyRunning || judgeRunning}
@@ -242,7 +290,7 @@ export function EvalPanel({
               Apply selected ({totalSelectedCount})
             </button>
           )}
-          {onRunJudge && (
+          {onRunJudge && (activeReview || !activeVersionTag) && (
             <button
               type="button"
               disabled={judgeRunning || applyRunning}
@@ -259,10 +307,10 @@ export function EvalPanel({
               ) : (
                 <Sparkles className={`h-3.5 w-3.5 ${isApplied ? '' : 'text-amber'}`} />
               )}
-              {llmJudge ? 'Re-run AI Review' : 'AI Review'}
+              {activeReview ? 'Re-run AI Review' : 'AI Review'}
             </button>
           )}
-          {llmJudge && (
+          {activeReview && (
             <button
               type="button"
               aria-label={expanded ? 'Collapse AI Review' : 'Expand AI Review'}
@@ -279,7 +327,33 @@ export function EvalPanel({
         </div>
       </div>
 
-      {llmJudge && expanded && (
+      {!activeReview && activeVersionTag && (
+        <div className="rounded-lg border border-dashed border-line bg-ink-soft/60 px-3.5 py-3 flex flex-wrap items-center justify-between gap-2.5">
+          <p className="text-xs text-text-muted">
+            No AI Review for <span className="font-mono font-semibold text-text">{activeVersionTag}</span> yet
+          </p>
+          {onRunJudge && (
+            <button
+              type="button"
+              disabled={judgeRunning || applyRunning}
+              onClick={() => {
+                setExpanded(true)
+                onRunJudge()
+              }}
+              className="studio-btn-primary text-xs py-1.5 px-3"
+            >
+              {judgeRunning ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              Run AI Review
+            </button>
+          )}
+        </div>
+      )}
+
+      {activeReview && expanded && (
         <div className="rounded-lg border border-line bg-ink-soft p-3 space-y-3 text-xs">
           {isApplied && (
             <div
@@ -289,7 +363,7 @@ export function EvalPanel({
               Applied — these notes are from before your last edit
             </div>
           )}
-          <p className="text-text leading-relaxed">{llmJudge.summary}</p>
+          <p className="text-text leading-relaxed">{activeReview.summary}</p>
 
           {strengths.length > 0 && (
             <div className="space-y-1">
@@ -411,7 +485,7 @@ export function EvalPanel({
         </div>
       )}
 
-      {reviewHistory.length > 0 && (
+      {pastReviews.length > 0 && (
         <div className="border-t border-line/60 pt-2">
           <button
             type="button"
@@ -419,7 +493,7 @@ export function EvalPanel({
             onClick={() => setPastOpen((v) => !v)}
             className="w-full flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs text-text-muted hover:text-text hover:bg-ink-soft/60 transition-colors cursor-pointer"
           >
-            <span className="font-medium">Past reviews ({reviewHistory.length})</span>
+            <span className="font-medium">Past reviews ({pastReviews.length})</span>
             {pastOpen ? (
               <ChevronUp className="h-3.5 w-3.5 shrink-0" />
             ) : (
@@ -429,11 +503,13 @@ export function EvalPanel({
 
           {pastOpen && (
             <ul className="mt-1.5 space-y-1.5">
-              {reviewHistory.map((past, idx) => {
-                const key = `${past.ranAt}-${idx}`
+              {pastReviews.map((past, idx) => {
+                const key = `${getReviewIdentityKey(past)}-${idx}`
                 const itemOpen = expandedPastKey === key
-                const ts = formatReviewTimestamp(past.ranAt)
+                const ts = formatReviewTimestamp(past.reviewedAt ?? past.ranAt)
+                const versionLabel = formatPastReviewVersionLabel(past, versions)
                 const scoreText = `${past.score}/${past.maxScore}`
+                const headerText = [scoreText, versionLabel, ts].filter(Boolean).join(' · ')
                 const pastStrengths = normalizeJudgeItems(past.strengths)
                 const pastFixes = normalizeJudgeItems(past.fixes)
                 return (
@@ -448,8 +524,7 @@ export function EvalPanel({
                       className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-ink-soft transition-colors cursor-pointer"
                     >
                       <span className="font-mono text-text truncate">
-                        {scoreText}
-                        {ts ? ` · ${ts}` : ''}
+                        {headerText}
                       </span>
                       {itemOpen ? (
                         <ChevronUp className="h-3.5 w-3.5 shrink-0 text-text-muted" />
