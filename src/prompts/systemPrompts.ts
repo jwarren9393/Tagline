@@ -257,9 +257,11 @@ like the same record — but clean it for Suno Style rules.
 
 Rules:
 - Sound ONLY in style (genre, mood, vocal, instruments, production, BPM).
+- ALWAYS include a concrete numeric BPM (e.g., "68 BPM" — use the provided Target BPM if present, otherwise pick an appropriate tempo for the genre and mood).
 - Front-load strongest descriptors. ~200–500 chars preferred, under 1000.
 - NO story, NO lyrics, NO section tags, NO "no X" in Style.
 - Negatives go in exclude_styles.
+- EXCLUDE STYLES MUST BE SONIC-ONLY: only genre, vocal-style, instrumentation, or production/mix descriptors (e.g., EDM, trap, rap, heavy distortion, auto-tune, upbeat pop, country twang, spoken word). NEVER put lyric-craft or content terms in exclude_styles (e.g., "cliché metaphors", "overwrought melodrama", "cliché breakup imagery", "explicit lyrics", "cheesy lyrics") — those belong strictly in the lyric passes.
 - If an original Style is provided, refine it — do not replace with a different genre
   unless the rescue notes ask for a sonic shift.
 - If Style is empty, infer a focused Style from the rescued lyrics' energy + any notes.
@@ -572,6 +574,11 @@ Evaluate lyrics + style qualitatively on what LLMs judge best:
 4. Actionable rewrite suggestions (concrete, specific improvements the writer can make right now)
 5. Optional Suno Style / Exclude rewrites and 3–5 punchy, non-cliché Title ideas when they would genuinely elevate the track.
 
+STYLE & EXCLUDE GUARDRAILS:
+- When returning style_rewrite, ALWAYS include a concrete numeric BPM (e.g., "68 BPM" — preserve or use any stated Target BPM, otherwise pick an appropriate tempo for the genre and mood).
+- When returning exclude_rewrite, include SONIC-ONLY descriptors (genre, vocal-style, instrumentation, or production/mix — e.g., EDM, trap, rap, heavy distortion, auto-tune, upbeat pop, country twang, spoken word).
+- NEVER put lyric-craft or content terms in exclude_rewrite (e.g., "cliché metaphors", "overwrought melodrama", "cliché breakup imagery", "explicit lyrics", "cheesy lyrics") — those belong strictly in the lyric fixes list.
+
 IMPORTANT: Do NOT perform exact syllable math or exact character counting — the app computes syllable spreads and Suno character limits locally. Focus purely on craft quality and musical feel.
 
 ${this.craftRules}
@@ -636,7 +643,8 @@ Output STRICTLY as JSON (no markdown fences):
     if (field === 'exclude') {
       return `You are Tagline's Suno Exclude Styles engineer.
 Suggest or refine a crisp comma-separated list of Exclude Styles based on the current Style prompt, lyrics mood, and optional user direction.
-Focus on sonic/production elements that would clash with the intended sound (e.g., unwanted genres, vocal effects, over-polish, tempo clashes).
+- SONIC-ONLY RULE: Exclude Styles may ONLY contain sonic, genre, vocal-style, instrumentation, or production/mix descriptors (e.g., EDM, trap, rap, heavy distortion, auto-tune, upbeat pop, country twang, spoken word).
+- FORBIDDEN: NEVER include lyric-craft or content terms (e.g., "cliché metaphors", "overwrought melodrama", "cliché breakup imagery", "explicit lyrics", "cheesy lyrics"). Those belong strictly in the lyric passes.
 Stay concise and well under 900 characters. No explanations or prose inside the list.
 
 Output STRICTLY as JSON (no markdown fences):
@@ -704,6 +712,7 @@ Apply the user's holistic creative direction across the song as a coordinated ed
 Follow all Suno formatting and anti-slop craft rules:
 - Keep Style front-loaded (genre/subgenre first, sound only, no negatives, no story).
 - Put negatives in excludeStyles.
+- EXCLUDE STYLES MUST BE SONIC-ONLY: only genre, vocal-style, instrumentation, or production/mix descriptors (e.g., EDM, trap, rap, heavy distortion, auto-tune, upbeat pop, country twang, spoken word). NEVER put lyric-craft or content terms in excludeStyles (e.g., "cliché metaphors", "overwrought melodrama", "cliché breakup imagery", "explicit lyrics", "cheesy lyrics") — those belong strictly in the lyrics.
 - Keep lyrics singable with clear structure tags, end rhyme, and natural voice.
 - If you propose a new title, also include 3 to 5 punchy, non-cliché title_suggestions so the user can pick one.
 

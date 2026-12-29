@@ -1249,7 +1249,7 @@ ${lyrics}`,
           user: `Remaster Style + Exclude for paste-back into Suno (remix / cover / reuse).
 
 ${block}
-${typeof input.targetBpm === 'number' && Number.isFinite(input.targetBpm) ? `\nTARGET TEMPO CONSTRAINT: ${Math.round(input.targetBpm)} BPM — include ${Math.round(input.targetBpm)} BPM in the Style prompt.\n` : ''}
+${typeof input.targetBpm === 'number' && Number.isFinite(input.targetBpm) ? `\nTARGET TEMPO CONSTRAINT: ${Math.round(input.targetBpm)} BPM — include ${Math.round(input.targetBpm)} BPM in the Style prompt.\n` : '\nTEMPO CONSTRAINT: Always include an explicit numeric BPM (e.g., "68 BPM") appropriate for the genre and mood in the Style prompt.\n'}
 RESCUED LYRICS (energy cues only — do not put story in Style):
 ${lyrics}`,
           temperature: 0.55,
