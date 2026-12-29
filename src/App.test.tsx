@@ -305,6 +305,27 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     expect(screen.getByRole('button', { name: 'AI wand for Style Prompt' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'AI wand for Exclude Styles' })).toBeInTheDocument()
 
+    // Verify Suno-matched DOM order: action bar -> Lyrics -> Style Prompt -> Exclude Styles -> Title -> AI Review
+    const refineWholeSongBtn = screen.getByRole('button', { name: 'Refine whole song' })
+    const lyricsInput = screen.getByLabelText('Lyrics')
+    const styleInput = screen.getByLabelText('Style Prompt')
+    const excludeInput = screen.getByLabelText('Exclude Styles')
+    const titleInput = screen.getByLabelText('Song title')
+    const titleWandBtn = screen.getByRole('button', { name: 'AI wand for Song title' })
+    const copyTitleBtn = screen.getByRole('button', { name: 'Copy title' })
+    const aiReviewBtn = screen.getByRole('button', { name: 'AI Review' })
+
+    const isBefore = (a: Element, b: Element) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+
+    expect(isBefore(refineWholeSongBtn, lyricsInput)).toBe(true)
+    expect(isBefore(lyricsInput, styleInput)).toBe(true)
+    expect(isBefore(styleInput, excludeInput)).toBe(true)
+    expect(isBefore(excludeInput, titleInput)).toBe(true)
+    expect(isBefore(excludeInput, titleWandBtn)).toBe(true)
+    expect(isBefore(excludeInput, copyTitleBtn)).toBe(true)
+    expect(isBefore(titleInput, aiReviewBtn)).toBe(true)
+
     // Removed features must be absent (including old Refine Chat tab bar, standalone rewrite buttons, and syllable pills)
     expect(screen.queryByRole('button', { name: 'Lyrics & Style' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Refine Chat' })).not.toBeInTheDocument()

@@ -110,7 +110,7 @@ Tagline/
     │   ├── PipelineProgressCard.tsx # Throttled live SSE preview, Cancel & Resume from failed pass
     │   ├── PwaUpdateHost.tsx        # Prompt-mode service worker update bridge (`virtual:pwa-register/react`) with visibility/focus/online/interval update checks, 15s cooldown & manual check export
     │   ├── pwaUpdateHost.test.tsx   # PwaUpdateHost lifecycle/interval/cooldown & Settings Check for updates tests (2 tests)
-    │   ├── ResultsWorkspace.tsx     # Single-screen Session workspace (Title/Lyrics/Style/Exclude w/ `✨` wands & exact char gauges, `Refine whole song` modal, `AI Review`, Undo/Redo, Versions popover, `⋯ More`)
+    │   ├── ResultsWorkspace.tsx     # Single-screen Session workspace (top action bar w/ `Refine whole song`, Undo/Redo, Versions popover, `⋯ More`; Suno-matched order: Lyrics/Style/Exclude/Title w/ `✨` wands & exact char gauges; `AI Review`)
     │   ├── ReviewChangesSheet.tsx   # Multi-field Before/After diff modal with section-by-section Lyrics diff (`By section` / `Full lyrics` toggle, collapsed unchanged rows, clean new text + `Changes in this section`), Accept / Reject, selectable Title chips, and `ideaDiff` support
     │   ├── StorageNudge.tsx         # Dismissible navigator.storage.persist() prompt once local data exists
     │   ├── UpdateBanner.tsx         # "Restart now" banner (suppressed while generating or recording)

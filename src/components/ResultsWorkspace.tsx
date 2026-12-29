@@ -312,32 +312,25 @@ export function ResultsWorkspace({
         </div>
       )}
 
-      {/* Compact Session header: Title + Wand + Copy | Undo/Redo | Versions | ⋯ More */}
-      <section className="rounded-xl border border-line bg-ink-elevated p-3.5 space-y-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex-1 min-w-[180px] flex items-center gap-1.5">
-            <input
-              aria-label="Song title"
-              value={result.title}
-              onChange={(e) => onUpdateResult({ ...result, title: e.target.value })}
-              placeholder="Song title"
-              className="studio-input font-display text-lg font-semibold py-1.5"
-            />
-            <WandButton
-              label="Song title"
-              disabled={Boolean(busyAction)}
-              onClick={() => openSessionWand('title', 'Title')}
-              className="h-9 w-9"
-            />
-            <button
-              type="button"
-              onClick={() => copyField('Title', result.title)}
-              className="studio-btn-outline text-xs py-2 px-2.5 shrink-0"
-              aria-label="Copy title"
-            >
-              <Copy className="h-3.5 w-3.5" />
-            </button>
-          </div>
+      {/* Compact Session action bar: Refine whole song | Undo/Redo | Versions | ⋯ More */}
+      <section className="rounded-xl border border-line bg-ink-elevated px-3.5 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            disabled={Boolean(busyAction)}
+            onClick={() => {
+              setWholeSongError(null)
+              setWholeSongOpen(true)
+            }}
+            className="studio-btn-outline text-xs py-1.5 px-3 shrink-0 border-amber/50 text-amber hover:bg-amber/10"
+          >
+            {busyAction === 'chat' ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" />
+            )}
+            Refine whole song
+          </button>
 
           <div className="flex items-center gap-1.5">
             <button
@@ -590,32 +583,9 @@ export function ResultsWorkspace({
             </div>
           </div>
         </div>
-
-        {/* Single cross-field holistic edit trigger */}
-        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-line/60">
-          <p className="text-[11px] text-text-muted">
-            Use field ✨ wands for targeted edits, or refine across the whole track.
-          </p>
-          <button
-            type="button"
-            disabled={Boolean(busyAction)}
-            onClick={() => {
-              setWholeSongError(null)
-              setWholeSongOpen(true)
-            }}
-            className="studio-btn-outline text-xs py-1.5 px-3 shrink-0 border-amber/50 text-amber hover:bg-amber/10"
-          >
-            {busyAction === 'chat' ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="h-3.5 w-3.5" />
-            )}
-            Refine whole song
-          </button>
-        </div>
       </section>
 
-      {/* Single clean scrollable workspace: Lyrics -> Style -> Exclude -> AI Review */}
+      {/* Single clean scrollable workspace matched to Suno: Lyrics -> Style -> Exclude -> Title -> AI Review */}
       <CollapsibleSection
         title={<span className="text-sm font-semibold text-text">Lyrics</span>}
         toggleLabel="Toggle Lyrics section"
@@ -719,6 +689,41 @@ export function ResultsWorkspace({
           placeholder="e.g., metal, autotune, glossy pop"
         />
       </CollapsibleSection>
+
+      <section className="rounded-xl border border-line bg-ink-elevated px-4 py-3 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <label
+            htmlFor="result-title"
+            className="text-sm font-semibold text-text"
+          >
+            Title
+          </label>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <WandButton
+              label="Song title"
+              disabled={Boolean(busyAction)}
+              onClick={() => openSessionWand('title', 'Title')}
+            />
+            <button
+              type="button"
+              onClick={() => copyField('Title', result.title)}
+              className="studio-btn-outline text-xs py-1 px-2"
+              aria-label="Copy title"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Copy</span>
+            </button>
+          </div>
+        </div>
+        <input
+          id="result-title"
+          aria-label="Song title"
+          value={result.title}
+          onChange={(e) => onUpdateResult({ ...result, title: e.target.value })}
+          placeholder="Song title"
+          className="studio-input font-display text-lg font-semibold py-1.5"
+        />
+      </section>
 
       <EvalPanel
         llmJudge={result.llmJudge}
