@@ -11,7 +11,9 @@ import {
   RESCUE_MODE_PRESETS,
   activeRescueConstraintLabels,
   constraintsPromptBlock,
+  extractQuotedAnchors,
   findRetryPassId,
+  formatIdeaPromptBlock,
   formatRescuePromptBlock,
   matchRescuePreset,
 } from '@/services/lyricPipeline'
@@ -458,14 +460,17 @@ I rise above the fire to survive`
     expect(ab.result.title).toBe('Better B')
   })
 
-  it('parses LlmJudge JSON response and formats display notes', async () => {
+  it('parses LlmJudge JSON response, preserves semicolons/em-dashes intact, sanitizes excludeRewrite, and formats display notes', async () => {
+    const richFix =
+      'Trim bridge by one line; swap the empty chair prop — ground it in a spoken quote'
     const { client } = makeFakeClient(() =>
       JSON.stringify({
         score: 86,
         max_score: 100,
         summary: 'Strong human voice and clean rhyme.',
-        strengths: ['Tight verse meter', 'Clear chorus hook'],
-        fixes: ['Trim bridge by one line'],
+        strengths: ['Tight verse meter — authentic vernacular; repeating chorus lands'],
+        fixes: [richFix],
+        exclude_rewrite: 'EDM, cliché metaphors, overwrought melodrama, cheesy lyrics, trap',
       }),
     )
 
@@ -481,7 +486,107 @@ I rise above the fire to survive`
     })
 
     expect(res.label).toBe('AI Review 86%')
-    expect(res.toDisplayNotes()).toContain('Strengths:\n- Tight verse meter\n- Clear chorus hook')
-    expect(res.toDisplayNotes()).toContain('Suggestions:\n- Trim bridge by one line')
+    expect(res.strengths).toEqual([
+      'Tight verse meter — authentic vernacular; repeating chorus lands',
+    ])
+    expect(res.fixes).toEqual([richFix])
+    expect(res.excludeRewrite).toBe('EDM, trap')
+    expect(res.toDisplayNotes()).toContain(`Suggestions:\n- ${richFix}`)
+  })
+
+  it('injects realDetails protected quotes, voiceRegister, local Tier-2/I+verb flags, and sanitizes Exclude Styles in pipeline passes', async () => {
+    const ideaWithVoiceAndDetails: SongIdea = {
+      ...sampleIdea,
+      voiceRegister: 'vernacular',
+      realDetails: 'Ten years in that duplex; she said "I ain\'t waitin\' on another Friday"',
+    }
+
+    expect(extractQuotedAnchors(ideaWithVoiceAndDetails.realDetails!)).toEqual([
+      "I ain't waitin' on another Friday",
+    ])
+    const ideaBlock = formatIdeaPromptBlock(ideaWithVoiceAndDetails)
+    expect(ideaBlock).toContain('VOICE & PHRASING REGISTER: Southern / soulful / colloquial')
+    expect(ideaBlock).toContain('PROTECTED RAW ANCHORS (preserve verbatim):')
+    expect(ideaBlock).toContain('"I ain\'t waitin\' on another Friday"')
+
+    const sloppyDraft = `[Verse 1]
+I turned away from the window glass
+I rinsed your coffee mug at last
+I laid my phone face-down tonight
+I gripped the counter, knuckles white
+
+[Chorus]
+Still payin' for a house we left`
+
+    const { client, calls } = makeFakeClient((opts, idx) => {
+      if (opts.system.includes('briefing editor')) return '{"title_ideas":["Duplex Key"]}'
+      if (opts.system.includes('song architect')) return '{"song_promise":"Ten years ending"}'
+      if (idx === 2) return sloppyDraft // draft
+      if (idx === 3) return sloppyDraft // cliche pass leaves a prop to test optimize injection too
+      if (opts.system.includes('final Suno optimizer')) {
+        return JSON.stringify({ title: 'Duplex Key', lyrics: kGoodLyrics, notes: 'Cleaned.' })
+      }
+      if (opts.system.includes('Style prompt engineer')) {
+        return JSON.stringify({
+          style: kGoodStyle,
+          exclude_styles: 'EDM, cliché metaphors, prop-list filler, explicit lyrics, trap drums',
+        })
+      }
+      return kGoodLyrics
+    })
+
+    const pipeline = new LyricPipeline(client)
+    const result = await pipeline.generate({ idea: ideaWithVoiceAndDetails })
+
+    // Scenes (0), Arc (1), Draft (2), Cliche (3), Optimize (4) all receive voiceRegister + protected realDetails
+    for (const i of [0, 1, 2, 3, 4]) {
+      expect(calls[i].user).toContain('Southern / soulful / colloquial')
+      expect(calls[i].user).toContain("I ain't waitin' on another Friday")
+    }
+    // Cliche (3) and Optimize (4) receive local detector flags for Tier-2 props & I+verb chains
+    for (const i of [3, 4]) {
+      expect(calls[i].user).toContain('LOCAL DETECTOR FLAGS IN CURRENT DRAFT')
+      expect(calls[i].user).toContain('window glass')
+      expect(calls[i].user).toContain('phone face-down')
+      expect(calls[i].user).toContain('I + verb')
+    }
+    // Style pass strips leaked lyric-craft terms from Exclude Styles
+    expect(result.excludeStyles).toBe('EDM, trap drums')
+  })
+
+  it('injects local Tier-2/I+verb flags into Rescue cleanup passes and sanitizes Exclude Styles', async () => {
+    const sloppyRescue = `[Verse 1]
+I turned away from the window glass
+I rinsed your coffee mug at last
+I laid my phone face-down tonight
+I gripped the counter, knuckles white`
+
+    const { client, calls } = makeFakeClient((opts, idx) => {
+      if (opts.system.includes('lyric diagnostician')) {
+        return JSON.stringify({ summary: 'Breakup prop dump.', keep: [], fix: ['verse 1'] })
+      }
+      if (idx === 1 || idx === 2) return sloppyRescue
+      if (opts.system.includes('final Suno optimizer')) {
+        return JSON.stringify({ title: 'Old Coat', lyrics: kGoodLyrics, notes: '' })
+      }
+      if (opts.system.includes('Style remaster engineer')) {
+        return JSON.stringify({
+          style: 'indie rock, dry drums, 96 BPM',
+          exclude_styles: 'metal, cliché metaphors, overwrought melodrama, cheesy lyrics, autotune',
+        })
+      }
+      return kGoodLyrics
+    })
+
+    const pipeline = new LyricPipeline(client)
+    const result = await pipeline.rescue({ input: sampleRescueInput })
+
+    // Cliche (2) and Optimize (3) both receive local detector flags
+    for (const i of [2, 3]) {
+      expect(calls[i].user).toContain('LOCAL DETECTOR FLAGS IN CURRENT DRAFT')
+      expect(calls[i].user).toContain('window glass')
+      expect(calls[i].user).toContain('I + verb')
+    }
+    expect(result.excludeStyles).toBe('metal, autotune')
   })
 })

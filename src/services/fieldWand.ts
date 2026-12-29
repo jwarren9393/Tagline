@@ -1,7 +1,12 @@
 import { getSettings, resolveFastModel } from '@/db/taglineDb'
 import { SystemPrompts } from '@/prompts/systemPrompts'
 import { NanoGptClient, extractJsonObject } from '@/services/nanogptClient'
-import { stripMarkdownFences } from '@/services/lyricPipeline'
+import {
+  formatVoiceAndRealDetailsBlock,
+  stripMarkdownFences,
+} from '@/services/lyricPipeline'
+import { sanitizeExcludeStyles } from '@/services/sunoLimits'
+import type { VoiceRegister } from '@/types/tagline'
 
 export type WandFieldMode = 'title' | 'style' | 'exclude' | 'lyrics' | 'idea'
 
@@ -11,6 +16,8 @@ export interface FieldWandContext {
   stylePrompt?: string
   excludeStyles?: string
   idea?: string
+  realDetails?: string
+  voiceRegister?: VoiceRegister
   genreLabel?: string
   moods?: readonly string[]
   targetBpm?: number | null
@@ -172,6 +179,13 @@ export function buildFieldWandUserPrompt(params: {
   if (field !== 'idea' && context.idea?.trim()) {
     lines.push(`SONG IDEA:\n${context.idea.trim()}`)
   }
+  const voiceAndDetails = formatVoiceAndRealDetailsBlock({
+    voiceRegister: context.voiceRegister,
+    realDetails: context.realDetails,
+  })
+  if (voiceAndDetails) {
+    lines.push(voiceAndDetails)
+  }
   if (field !== 'lyrics' && context.lyrics?.trim()) {
     lines.push(`CURRENT LYRICS:\n${context.lyrics.trim().slice(0, 3200)}`)
   }
@@ -264,9 +278,11 @@ export class FieldWandService {
                       ? parsed.idea
                       : cleanedRaw
       const proposedText =
-        params.field === 'style' || params.field === 'exclude'
-          ? truncateClean(rawText, 900)
-          : rawText.trim()
+        params.field === 'exclude'
+          ? truncateClean(sanitizeExcludeStyles(rawText), 900)
+          : params.field === 'style'
+            ? truncateClean(rawText, 900)
+            : rawText.trim()
 
       return {
         field: params.field,
@@ -275,9 +291,11 @@ export class FieldWandService {
       }
     } catch {
       const proposedText =
-        params.field === 'style' || params.field === 'exclude'
-          ? truncateClean(cleanedRaw, 900)
-          : cleanedRaw
+        params.field === 'exclude'
+          ? truncateClean(sanitizeExcludeStyles(cleanedRaw), 900)
+          : params.field === 'style'
+            ? truncateClean(cleanedRaw, 900)
+            : cleanedRaw
       return {
         field: params.field,
         summary: `${FIELD_WAND_META[params.field].label} suggestion ready to review.`,

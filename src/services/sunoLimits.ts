@@ -48,3 +48,49 @@ export const SunoLimits = {
     }
   },
 } as const
+
+const LEAKED_LYRIC_CRAFT_EXCLUDE_PATTERNS: readonly RegExp[] = [
+  /\bclich[eé]s?\b/i,
+  /\boverwrought\s+melodrama\b/i,
+  /\bmelodrama\b/i,
+  /\bmelodramatic\s+lyrics?\b/i,
+  /\boverwrought\s+lyrics?\b/i,
+  /\blyrics\b/i,
+  /\blyric[\s-]+(?:craft|filler|pastiche|writing|clich[eé]s?)\b/i,
+  /\bmetaphors?\b/i,
+  /\bsimiles?\b/i,
+  /\bprop[\s-]*(?:list|inventories|inventory)\b/i,
+  /\bbreakup\s+(?:props?|imagery)\b/i,
+  /\b(?:forced|clunky|predictable|nursery[\s-]*)rhymes?\b/i,
+  /\bnursery[\s-]*rhyme\s+couplets?\b/i,
+  /\bpurple\s+prose\b/i,
+  /\bai[\s-]*(?:slop|pastiche)\b/i,
+  /\bdiary\s+narration\b/i,
+  /\b(?:filler\s+lines?|pad\s+repeats?|overused\s+tropes?|wordy\s+verses?)\b/i,
+]
+
+/**
+ * Strips leaked lyric-craft / content terms (e.g. "cliché metaphors", "overwrought melodrama",
+ * "explicit lyrics", "prop-list filler", "cheesy lyrics") from LLM-proposed Exclude Styles
+ * while preserving all sonic, genre, vocal-style, instrumentation, and production/mix tags.
+ */
+export function sanitizeExcludeStyles(raw: string): string {
+  if (!raw || !raw.trim()) return ''
+  const parts = raw
+    .split(/[,\n;]+/)
+    .map((part) => part.trim().replace(/^[-*•]\s*/, '').trim())
+    .filter((part) => part.length > 0)
+
+  const seen = new Set<string>()
+  const kept: string[] = []
+  for (const item of parts) {
+    if (LEAKED_LYRIC_CRAFT_EXCLUDE_PATTERNS.some((re) => re.test(item))) {
+      continue
+    }
+    const key = item.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    kept.push(item)
+  }
+  return kept.join(', ')
+}

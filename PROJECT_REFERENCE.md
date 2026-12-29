@@ -4,7 +4,7 @@
 >
 > **Agent guide:** [`AGENTS.md`](AGENTS.md) · **User guide:** [`README.md`](README.md)
 >
-> **Last updated:** 2026-12-29 · **Phase:** Review Sheet UX, Version Labels & AI Review History · **Tests:** 143
+> **Last updated:** 2026-12-29 · **Phase:** Phase A — Lyric Craft Overhaul, Voice Register, Real Details & AI Review Fixes · **Tests:** 150
 
 ---
 
@@ -51,9 +51,10 @@ Tagline/
     ├── prompts/
     │   └── systemPrompts.ts    # Multi-pass songwriting & rescue system prompts, few-shot examples, fieldWandSystem, wholeSongRefineSystem, llmJudgeSystem
     ├── data/
-    │   ├── clicheFamilies.ts   # 20 classic + AI pastiche cliché families
+    │   ├── clicheFamilies.ts   # 24 Tier-1 classic/AI pastiche + Tier-2 AI breakup prop closet cliché families
     │   ├── genreTemplates.ts   # 48 genre templates + mood options + favorite-first sorters
     │   ├── musicGlossary.ts    # 91 curated Suno-useful musical terms across 5 categories + fuzzy matcher, search & `appendStyleTerm` helper
+    │   ├── voiceRegisters.ts   # 6 Voice & phrasing register presets (`auto`, `conversational`, `vernacular`, `blunt`, `storyteller`, `poetic_restrained`) + prompt guidance helpers
     │   └── evalFixtures.ts     # Synthetic good vs bad fixtures for regression gate
     ├── db/
     │   └── taglineDb.ts        # Dexie `tagline_pwa` (sessions cap 200 with auto version dedupe, vibeVault, drafts, voiceMemos, kv)
@@ -62,11 +63,11 @@ Tagline/
     │   └── exportService.test.ts
     ├── services/
     │   ├── syllableAnalyzer.ts # Heuristic English syllable counter (skips ad-lib-only lines, `hasAnalyzableLyrics`) + section consistency & outlier analysis
-    │   ├── clicheDetector.ts   # Local cliché family scanner
+    │   ├── clicheDetector.ts   # Local Tier-1 & Tier-2 breakup prop scanner, `detectConsecutiveSubjectVerbLines` ("I + verb" chain detector) & `formatLocalCraftFlagsForPrompt`
     │   ├── promptEval.ts       # Deterministic Suno readiness scoring (used by History badges & headless regression gate)
     │   ├── promptEval.test.ts  # Headless regression gate: good >= 85%, bad < 65%
     │   ├── lineLockService.ts  # Internal line parsing & restore helper used by lyricPipeline
-    │   ├── sunoLimits.ts       # Live Style/Exclude/Lyrics character gauges
+    │   ├── sunoLimits.ts       # Live Style/Exclude/Lyrics character gauges + deterministic `sanitizeExcludeStyles` lyric-craft stripper
     │   ├── trackMatch.ts       # Strict title/artist matcher & junk-cover filter
     │   ├── musicbrainzClient.ts # Browser client for /api/dna/musicbrainz (artist tags)
     │   ├── deezerClient.ts     # Browser client for /api/dna/deezer (BPM, duration, gain) with strict TrackMatch
@@ -78,7 +79,7 @@ Tagline/
     │   ├── versionHistory.ts   # SongVersion snapshot helpers (cap 20, `Original paste` & descriptive edit labels via `getDescriptiveVersionLabel`, `Unsaved edits` pre-restore guard, dedupe/prune `Restored:` chains, delete & keep-current-only)
     │   ├── diffAndVersions.test.ts
     │   ├── fieldWand.ts        # Contextual AI Wand service (`title`, `style`, `exclude`, `lyrics`, `idea`), `normalizeTitleSuggestions` & prompt builders
-    │   ├── llmJudge.ts         # Upgraded AI Review rubric call (critique + optional Style/Exclude rewrites + 3–5 Title ideas), legacy `;`-split item normalizer & Refine prompt builder
+    │   ├── llmJudge.ts         # Upgraded AI Review rubric call (human voice, anti-prop, intact array suggestions preserving `;`/`—`, sanitized Exclude rewrite & non-prop Title ideas) & Refine prompt builder
     │   ├── lyricPipeline.ts    # Generate & Lyric Rescue multi-pass pipeline, Split-Model, streaming, cancel/resume, `makeMoreSpecific`, `regenerateSection`, `refineWholeSong`
     │   ├── lyricPipeline.test.ts
     │   ├── rhymeHelper.ts      # NanoGPT-backed rhyme lookup (when API key set) + Datamuse `/api/rhymes` fallback + local syllable-grouped synonyms
@@ -88,7 +89,7 @@ Tagline/
     │   ├── draftService.ts     # Draft CRUD + transactional delete with linked voice memos
     │   ├── songwriting.test.ts # Songwriting helper, rhyme client (Datamuse + NanoGPT fallback + explicit Find/Enter UI), hasAnalyzableLyrics, metronome, draft & memo Dexie tests (13 tests)
     │   ├── workspaceState.ts   # Versioned localStorage persistence helper (activeTab, newIdea w/ DNA privacy scrub, rescueIdea, activeSessionRef, activeDraftId) with debounce & hidden/pagehide flush
-    │   ├── workspaceState.test.tsx # Unit & App restoration tests for workspaceState (7 tests)
+    │   ├── workspaceState.test.tsx # Unit & App restoration tests for workspaceState, realDetails, voiceRegister & Vibe Vault (9 tests)
     │   ├── installPrompt.ts    # Early beforeinstallprompt capture & subscription helpers
     │   ├── craftEngines.test.ts
     │   ├── nanogptClient.ts    # fetch + ReadableStream SSE, AbortController, non-stream fallback
@@ -102,11 +103,11 @@ Tagline/
     │   ├── CreditsSheet.tsx         # USD/NANO balances & subscription usage bars
     │   ├── ErrorBoundary.tsx        # App-level and route/tab-level error boundaries with Try again / Reload
     │   ├── EvalPanel.tsx            # Unified collapsible AI Review card (strengths, selectable suggestions, optional Style/Exclude rewrite checkboxes, 3–5 Title idea chips, `Apply selected (N)`, stale amber banner after Accept, collapsible `Past reviews (N)`)
-    │   ├── FieldWandSheet.tsx       # Reusable `WandButton` (`✨`) + `FieldWandSheet` modal (editable `CURRENT` sized per field, `lyrics` quick-direction chips, `title` chips + `style`/`exclude`/`lyrics`/`idea` routed to `ReviewChangesSheet`)
+    │   ├── FieldWandSheet.tsx       # Reusable `WandButton` (`✨`) + `FieldWandSheet` modal (editable `CURRENT` sized per field, 5 `lyrics` quick-direction chips incl. `Humanize voice`, `title` chips + `style`/`exclude`/`lyrics`/`idea` routed to `ReviewChangesSheet`)
     │   ├── fieldWand.test.tsx       # FieldWandService, FieldWandSheet (editable CURRENT, Cancel discard, quick chips), multi-field & section-by-section ReviewChangesSheet, upgraded AI Review, stale banner & Past reviews archiving, wand attachment & Refine whole song tests (11 tests)
     │   ├── GlossarySheet.tsx        # Compact global Musical Terms Glossary modal (`GlossaryButton`), search, category pills, `Copy`, `+ Add`, `Explain deeper with AI`, zero-hit AI fallback & session cache
     │   ├── glossary.test.tsx        # Curated dataset, GlossarySheet filtering/add/caching/zero-hit fallback, DNA Borrow toggles, Save to Vibe Vault & tap-to-define popover tests (3 tests)
-    │   ├── IntakeForms.tsx          # NewSongIntake (`idea` & `title` wands, DNA 3-layer preview w/ Borrow toggles, Save to Vibe Vault, tap-to-define chips, Glossary trigger) & RescueIntake (`title`, `lyrics`, `style`, `exclude` wands, Glossary trigger + Open in Session)
+    │   ├── IntakeForms.tsx          # NewSongIntake (`idea` & `title` wands, `realDetails` anchor field, `voiceRegister` selector, DNA 3-layer preview w/ Borrow toggles, Save to Vibe Vault, tap-to-define chips, Glossary trigger) & RescueIntake (`title`, `lyrics`, `style`, `exclude` wands, Glossary trigger + Open in Session)
     │   ├── PipelineProgressCard.tsx # Throttled live SSE preview, Cancel & Resume from failed pass
     │   ├── PwaUpdateHost.tsx        # Prompt-mode service worker update bridge (`virtual:pwa-register/react`) with visibility/focus/online/interval update checks, 15s cooldown & manual check export
     │   ├── pwaUpdateHost.test.tsx   # PwaUpdateHost lifecycle/interval/cooldown & Settings Check for updates tests (2 tests)
@@ -183,3 +184,4 @@ Tagline/
 - **Deep Inspiration DNA, Artist-Safe Style Wands & Musical Terms Glossary Pass ✅ Complete:** Upgraded `inspirationDnaService.ts` / `systemPrompts.ts` / `tagline.ts` to extract strictly **name-free, Suno-safe** 3-layer blueprints (`vocalTags`, `soundGrooveTags`, `cadenceNotes` when an excerpt is provided) with hard sanitization stripping reference artist/song names and `"sounds like"` phrases; added 4 **"Borrow what?"** toggle chips (`Vocals`, `Sound & groove`, `Tempo / BPM`, `Lyric cadence`) inside the DNA preview card that filter what enters `lyricPipeline.ts` + **`Save to Vibe Vault`** saving extracted name-free tags to Dexie `vibeVault`; updated the `style` wand prompt (`fieldWandSystem('style')`) to translate artist/era references into name-free Suno-safe tags; built `musicGlossary.ts` (91 curated terms across 5 categories), `glossaryService.ts` (in-memory session cache), and `GlossarySheet.tsx` (`GlossaryButton` next to Style headers on `Session`/`Rescue`/`Write` and inside `Inspiration DNA` on `New`, search, category pills, `Copy`, `+ Add`, **`Explain deeper with AI`** on every card, and zero-hit **`Ask AI to define "<query>"`** fallback); rendered extracted DNA tags as clickable chips with an inline tap-to-define popover + AI explainer + Glossary shortcut.
 - **Persistent Workspace State & Live PWA Update Check Pass ✅ Complete:** Fixed `PwaUpdateHost.tsx` to capture `ServiceWorkerRegistration` in `onRegisteredSW` and trigger `registration.update()` on `visibilitychange` (`visible`), `focus`, `online`, and a visible-only 60s interval with a 15s cooldown and clean unmount teardown, plus added a manual **`Check for updates`** button in `Settings` → `App & storage` (`Checking...` / `Up to date` / `Update ready`). Added `src/services/workspaceState.ts` (versioned `localStorage`, safe `try/catch`, 250ms debounce with immediate `visibilitychange` `hidden` / `pagehide` flush, and forbidden-key DNA scrubbing) wired into `App.tsx` and `SongwritingScreen.tsx` to restore the active tab, `newIdea`, `rescueIdea`, saved `activeSessionId` (or unsaved blank session paste), and active `Write` draft ID synchronously on startup.
 - **Review Sheet UX, Version Labels & AI Review History Pass ✅ Complete:** Rebuilt Lyrics diffs in `ReviewChangesSheet.tsx` with `diffLyricSections` (`diffService.ts`) offering a default **`By section`** view (unchanged sections collapsed to slim expandable rows like `Verse 2 — unchanged`; modified sections showing the full clean new section followed by a compact `Changes in this section` diff block) plus a **`Full lyrics`** toggle. Cleaned up `versionHistory.ts` (`getDescriptiveVersionLabel`) and `App.tsx` so accepted edits record the **resulting** snapshot under descriptive names (`AI Review edits`, `Lyrics wand edit`, `Style wand edit`, `Exclude wand edit`, `Title edit`, `Refine whole song`) with a crisp **`Current`** badge in `Versions (N)` and only create an `Unsaved edits` snapshot on restore when the current state differs from all saved versions. Added `appliedAt` on `LlmJudgeSummary` (amber stale banner + unchecked boxes + prominent `Re-run AI Review` after accepting AI Review edits) and `reviewHistory` on `GenerationSession` (capped at 10) surfaced inside a collapsible **`Past reviews (N)`** accordion in `EvalPanel.tsx`.
+- **Phase A — Lyric Craft Overhaul, Voice Register, Real Details & AI Review Fixes ✅ Complete:** Added an optional song-specific **`Real details / lines to weave in`** anchor field beneath `Song idea` on `New` (extracting and protecting quoted raw lines verbatim across pipeline passes, persisted in `workspaceState.ts`, cleared on `Clear`, preserved across `Edit as new idea`/`Regenerate`, and excluded from `Vibe Vault`) plus a 6-mode **`Voice & phrasing`** selector (`src/data/voiceRegisters.ts`: `Auto (match genre)`, `Raw conversational`, `Southern / soulful / colloquial`, `Blunt / street-level`, `Plainspoken storyteller`, `Restrained poetic`; persisted and saved/restored with `Vibe Vault`). Overhauled lyric craft rules & few-shot contrast calibration in `systemPrompts.ts` for spoken human voice, groove-respecting 2–3× repeating chorus hooks, conversational slant rhymes, and an explicit ban on 3+ consecutive `"I + verb"` diary narration chains and Tier-2 "AI breakup prop closet" swaps. Expanded `clicheFamilies.ts` and `clicheDetector.ts` with Tier-2 breakup prop families and `detectConsecutiveSubjectVerbLines`, wiring exact local detector flags into `cliche` and `optimize` passes in `lyricPipeline.ts`. Added deterministic `sanitizeExcludeStyles` (`sunoLimits.ts`), the **`Humanize voice`** quick-direction chip in `FieldWandSheet.tsx`, and fixed `normalizeJudgeItems` in `llmJudge.ts` so JSON array suggestions containing `;` or `—` stay together as one intact checkbox alongside the retrained voice/anti-prop judge rubric.

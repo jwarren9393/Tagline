@@ -544,34 +544,35 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     expect(stored?.versions?.[0].id).toBe('v3')
   })
 
-  it('normalizes structured arrays and legacy semicolon-delimited AI Review items', () => {
+  it('preserves semicolons and em-dashes inside AI Review array items and splits raw newline/bullet fallbacks', () => {
     expect(normalizeJudgeItems(['Sharp hook', 'Clear imagery'])).toEqual([
       'Sharp hook',
       'Clear imagery',
     ])
-    expect(normalizeJudgeItems(['Strong chorus; Tight meter.; Natural voice'])).toEqual([
-      'Strong chorus',
-      'Tight meter.',
-      'Natural voice',
+    expect(
+      normalizeJudgeItems([
+        'Verse 2: replace the coffee mug line; ground it in the ten-year timeline — keep the spoken cadence',
+      ]),
+    ).toEqual([
+      'Verse 2: replace the coffee mug line; ground it in the ten-year timeline — keep the spoken cadence',
     ])
-    expect(normalizeJudgeItems('Fix verse 1; Cut cliché in bridge')).toEqual([
-      'Fix verse 1',
-      'Cut cliché in bridge',
+    expect(
+      normalizeJudgeItems('- Fix verse 1; keep the hook\n- Cut cliché in bridge — stay blunt'),
+    ).toEqual([
+      'Fix verse 1; keep the hook',
+      'Cut cliché in bridge — stay blunt',
     ])
 
     const formatted = formatJudgeDisplayNotes({
       score: 80,
       maxScore: 100,
       summary: 'Solid draft.',
-      strengths: ['Earworm hook; Vivid nouns'],
-      fixes: ['Tighten verse 2; Vary chorus ending'],
+      strengths: ['Earworm hook — strong vocal cadence'],
+      fixes: ['Tighten verse 2; drop the face-down phone prop'],
       ranAt: '2026-12-28T00:00:00.000Z',
     })
-    expect(formatted).toContain('- Earworm hook')
-    expect(formatted).toContain('- Vivid nouns')
-    expect(formatted).toContain('- Tighten verse 2')
-    expect(formatted).toContain('- Vary chorus ending')
-    expect(formatted).not.toContain(';')
+    expect(formatted).toContain('- Earworm hook — strong vocal cadence')
+    expect(formatted).toContain('- Tighten verse 2; drop the face-down phone prop')
 
     expect(buildJudgeRefineMessage(['Fix verse 2'], 'Keep it upbeat')).toContain(
       'Keep it upbeat',
@@ -582,9 +583,12 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     expect(buildJudgeRefineMessage(['Fix verse 2'], '')).toContain('1. Fix verse 2')
   })
 
-  it('renders legacy semicolon AI Review strings as clean rows and supports selective Apply', async () => {
+  it('keeps suggestions containing semicolons and em-dashes as one intact checkbox and supports selective Apply', async () => {
     const user = userEvent.setup()
     const onApplySelected = vi.fn()
+
+    const richFix =
+      'Verse 2: swap the empty chair prop; anchor it in the ten-year timeline — keep the spoken drawl'
 
     render(
       <EvalPanel
@@ -592,8 +596,8 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
           score: 76,
           maxScore: 100,
           summary: 'Good bones.',
-          strengths: ['Strong imagery; Honest voice'],
-          fixes: ['Tighten verse 2; Cut cliché in bridge'],
+          strengths: ['Strong imagery — honest spoken voice; repeating hook lands'],
+          fixes: [richFix, 'Cut cliché in bridge'],
           ranAt: '2026-12-28T00:00:00.000Z',
         }}
         onRunJudge={() => {}}
@@ -601,9 +605,11 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
       />,
     )
 
-    // Individual bullet items and checkbox rows rendered
-    expect(screen.getByText('Strong imagery')).toBeInTheDocument()
-    expect(screen.getByText('Honest voice')).toBeInTheDocument()
+    // Semicolon / em-dash items stay intact as single rows
+    expect(
+      screen.getByText('Strong imagery — honest spoken voice; repeating hook lands'),
+    ).toBeInTheDocument()
+    expect(screen.getByText(richFix)).toBeInTheDocument()
     const checkboxes = screen.getAllByRole('checkbox')
     expect(checkboxes).toHaveLength(2)
     expect(checkboxes[0]).toBeChecked()

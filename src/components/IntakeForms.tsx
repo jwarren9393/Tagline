@@ -27,6 +27,11 @@ import {
 import { VibeVaultSheet } from '@/components/VibeVaultSheet'
 import { genreById, genresOrdered, moodsOrdered } from '@/data/genreTemplates'
 import { appendStyleTerm, findGlossaryEntry } from '@/data/musicGlossary'
+import {
+  VOICE_REGISTER_OPTIONS,
+  getVoiceRegisterOption,
+  normalizeVoiceRegister,
+} from '@/data/voiceRegisters'
 import { db, getSettings, saveSettings } from '@/db/taglineDb'
 import {
   GlossaryService,
@@ -266,6 +271,9 @@ export function NewSongIntake({
       styleSeed,
       genreId: idea.genreId ?? null,
       moods: idea.moods ?? [],
+      ...(idea.voiceRegister && idea.voiceRegister !== 'auto'
+        ? { voiceRegister: idea.voiceRegister }
+        : {}),
       createdAt: now,
       updatedAt: now,
     }
@@ -338,6 +346,7 @@ export function NewSongIntake({
       genreId: matchedGenre?.id ?? idea.genreId ?? null,
       genre: matchedGenre,
       moods: mergedMoods,
+      voiceRegister: vibe.voiceRegister ?? idea.voiceRegister ?? 'auto',
     })
   }
 
@@ -349,6 +358,8 @@ export function NewSongIntake({
     }
     onChange({
       rawIdea: '',
+      realDetails: '',
+      voiceRegister: 'auto',
       mode: 'generate',
       titleHint: '',
       referenceVibes: '',
@@ -408,6 +419,8 @@ export function NewSongIntake({
                   targetBpm: idea.targetBpm,
                   referenceVibes: idea.referenceVibes,
                   constraints: idea.constraints,
+                  realDetails: idea.realDetails,
+                  voiceRegister: idea.voiceRegister,
                 },
                 onApplyValue: (nextVal) => onChange({ ...idea, rawIdea: nextVal }),
               })
@@ -421,6 +434,22 @@ export function NewSongIntake({
           onChange={(e) => onChange({ ...idea, rawIdea: e.target.value })}
           placeholder="e.g., Waiting in a parked car outside her diner after we both said too much…"
         />
+      </div>
+
+      <div className="space-y-1.5">
+        <label htmlFor="new-real-details" className="block text-xs font-medium text-text-muted">
+          Real details / lines to weave in (optional)
+        </label>
+        <AutoGrowTextarea
+          id="new-real-details"
+          minRows={2}
+          value={idea.realDetails ?? ''}
+          onChange={(e) => onChange({ ...idea, realDetails: e.target.value })}
+          placeholder="Optional: a real memory, timeframe (e.g. 'ten years'), a habit, a quote someone actually said, or raw lines to protect verbatim..."
+        />
+        <p className="text-[11px] text-text-muted leading-relaxed">
+          Even 1–2 messy real specifics (a timeframe, spoken quote, or raw line) dramatically beats generic AI props.
+        </p>
       </div>
 
       <div className="space-y-1.5">
@@ -442,6 +471,8 @@ export function NewSongIntake({
                   moods: idea.moods,
                   referenceVibes: idea.referenceVibes,
                   constraints: idea.constraints,
+                  realDetails: idea.realDetails,
+                  voiceRegister: idea.voiceRegister,
                 },
                 onApplyValue: (nextVal) => onChange({ ...idea, titleHint: nextVal }),
               })
@@ -649,6 +680,39 @@ export function NewSongIntake({
             placeholder="96"
             className="studio-input"
           />
+        </div>
+
+        <div className="space-y-1.5">
+          <span className="block text-xs font-medium text-text-muted">Voice &amp; phrasing</span>
+          <div
+            role="radiogroup"
+            aria-label="Voice & phrasing"
+            className="flex flex-wrap gap-1.5"
+          >
+            {VOICE_REGISTER_OPTIONS.map((opt) => {
+              const active = normalizeVoiceRegister(idea.voiceRegister) === opt.id
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  title={opt.shortHint}
+                  onClick={() => onChange({ ...idea, voiceRegister: opt.id })}
+                  className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                    active
+                      ? 'border-amber bg-amber/15 text-amber'
+                      : 'border-line bg-ink-soft text-text-muted hover:text-text hover:border-amber/60'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              )
+            })}
+          </div>
+          <p className="text-[11px] text-text-muted leading-relaxed">
+            {getVoiceRegisterOption(idea.voiceRegister).shortHint}
+          </p>
         </div>
       </div>
 
@@ -1048,6 +1112,7 @@ export function NewSongIntake({
           styleSeed: idea.referenceVibes,
           genreId: idea.genreId,
           moods: idea.moods,
+          voiceRegister: idea.voiceRegister,
         }}
       />
 

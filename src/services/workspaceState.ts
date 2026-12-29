@@ -1,4 +1,5 @@
 import { genreById } from '@/data/genreTemplates'
+import { isVoiceRegister } from '@/data/voiceRegisters'
 import type {
   GenerationSession,
   InspirationDna,
@@ -172,6 +173,8 @@ function hydrateIdeaFromStorage(raw: SongIdea | null, mode: 'generate' | 'rescue
   return {
     ...raw,
     mode,
+    realDetails: typeof raw.realDetails === 'string' ? raw.realDetails : '',
+    voiceRegister: isVoiceRegister(raw.voiceRegister) ? raw.voiceRegister : 'auto',
     genre: restoredGenre,
     inspiration: sanitizeInspirationForStorage(raw.inspiration),
   }

@@ -1,6 +1,10 @@
+import { getVoiceRegisterOption, normalizeVoiceRegister } from '@/data/voiceRegisters'
 import { getSettings, resolveFastModel } from '@/db/taglineDb'
 import { SystemPrompts } from '@/prompts/systemPrompts'
-import { ClicheDetector } from '@/services/clicheDetector'
+import {
+  ClicheDetector,
+  formatLocalCraftFlagsForPrompt,
+} from '@/services/clicheDetector'
 import {
   DEFAULT_DNA_BORROW,
   InspirationDnaService,
@@ -30,6 +34,7 @@ import {
   type TokenCallback,
 } from '@/services/nanogptClient'
 import { promptEval } from '@/services/promptEval'
+import { sanitizeExcludeStyles } from '@/services/sunoLimits'
 import { SyllableAnalyzer } from '@/services/syllableAnalyzer'
 import type {
   AbVariant,
@@ -41,7 +46,10 @@ import type {
   PipelinePass,
   RescueModePreset,
   SongIdea,
+  VoiceRegister,
 } from '@/types/tagline'
+
+export { sanitizeExcludeStyles }
 
 export type PassProgressCallback = (passes: PipelinePass[]) => void
 export type ArtifactsCallback = (artifacts: Record<string, string>) => void
@@ -249,8 +257,64 @@ export function isRescueInputValid(input: LyricRescueInput): boolean {
   return input.lyrics.trim().length >= 40
 }
 
+/**
+ * Extracts quoted raw anchor phrases ("..." or “...”) from realDetails so prompts
+ * explicitly protect their wording, grit, and dialect verbatim.
+ */
+export function extractQuotedAnchors(realDetails: string): string[] {
+  if (!realDetails || !realDetails.trim()) return []
+  const anchors: string[] = []
+  const seen = new Set<string>()
+  const re = /"([^"\n]{2,})"|“([^”\n]{2,})”/g
+  let match: RegExpExecArray | null
+  while ((match = re.exec(realDetails)) !== null) {
+    const phrase = (match[1] ?? match[2] ?? '').trim()
+    if (!phrase) continue
+    const key = phrase.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    anchors.push(phrase)
+  }
+  return anchors
+}
+
+export function formatVoiceAndRealDetailsBlock(params: {
+  voiceRegister?: VoiceRegister | null
+  realDetails?: string
+}): string {
+  const parts: string[] = []
+  const reg = normalizeVoiceRegister(params.voiceRegister)
+  const opt = getVoiceRegisterOption(reg)
+  if (params.voiceRegister !== undefined) {
+    parts.push(`VOICE & PHRASING REGISTER: ${opt.label}\n${opt.promptGuidance}`)
+  }
+  const details = params.realDetails?.trim() ?? ''
+  if (details.length > 0) {
+    const quoted = extractQuotedAnchors(details)
+    const detailLines = [
+      'REAL DETAILS / ANCHORS TO WEAVE IN (use these real specifics instead of generic AI props):',
+      details,
+      'SACRED / QUOTED LINES RULE: Anything inside quotation marks (or explicitly marked to keep) is a PROTECTED RAW ANCHOR — weave around it and preserve its wording, grit, dialect, and phrasing verbatim instead of polishing it into textbook English.',
+    ]
+    if (quoted.length > 0) {
+      detailLines.push(
+        `PROTECTED RAW ANCHORS (preserve verbatim):\n${quoted.map((q) => `- "${q}"`).join('\n')}`,
+      )
+    }
+    parts.push(detailLines.join('\n'))
+  }
+  return parts.join('\n\n')
+}
+
 export function formatIdeaPromptBlock(idea: SongIdea): string {
   const lines: string[] = [`SONG IDEA:\n${idea.rawIdea.trim()}`]
+  const voiceAndDetails = formatVoiceAndRealDetailsBlock({
+    voiceRegister: idea.voiceRegister ?? 'auto',
+    realDetails: idea.realDetails,
+  })
+  if (voiceAndDetails) {
+    lines.push(`\n${voiceAndDetails}`)
+  }
   if (idea.titleHint?.trim()) lines.push(`\nTITLE HINT: ${idea.titleHint.trim()}`)
   if (idea.genre) {
     lines.push(
@@ -858,16 +922,24 @@ export class LyricPipeline {
     index++
 
     // Pass: cliche (anti-slop)
+    const voiceDetailsContext = formatVoiceAndRealDetailsBlock({
+      voiceRegister: workingIdea.voiceRegister ?? 'auto',
+      realDetails: workingIdea.realDetails,
+    })
+    const voiceDetailsSuffix = voiceDetailsContext ? `\n\n${voiceDetailsContext}` : ''
+
     if (index < startIdx) {
       lyrics = artifacts.cliche ?? lyrics
       updatePass(index, { status: 'done', output: lyrics, modelUsed: resolvedPrimary })
     } else {
       const locksBlock = LineLockService.formatLocksPromptBlock(lockedLines)
       const lockSuffix = locksBlock.length === 0 ? '' : `\n\n${locksBlock}`
+      const detectorFlags = formatLocalCraftFlagsForPrompt(lyrics, workingIdea.realDetails)
+      const detectorSuffix = detectorFlags ? `\n\n${detectorFlags}` : ''
       lyrics = await runPass({
         index,
         system: SystemPrompts.clicheRewriteSystem(),
-        user: `Rewrite for voice, rhyme, and anti-slop:\n\n${lyrics}\n\nSCENE BANK:\n${scenesJson}${lockSuffix}`,
+        user: `Rewrite for voice, rhyme, and anti-slop:\n\n${lyrics}${detectorSuffix}${voiceDetailsSuffix}\n\nSCENE BANK:\n${scenesJson}${lockSuffix}`,
         temperature: 0.75,
         model: resolvedPrimary,
         stripFences: true,
@@ -898,10 +970,12 @@ export class LyricPipeline {
     } else {
       const locksBlock = LineLockService.formatLocksPromptBlock(lockedLines)
       const lockSuffix = locksBlock.length === 0 ? '' : `\n\n${locksBlock}`
+      const detectorFlags = formatLocalCraftFlagsForPrompt(lyrics, workingIdea.realDetails)
+      const detectorSuffix = detectorFlags ? `\n\n${detectorFlags}` : ''
       const optimized = await runPass({
         index: optimizeIndex,
         system: SystemPrompts.sunoOptimizeSystem(),
-        user: `Optimize for Suno delivery:${lockSuffix}\n\n${lyrics}`,
+        user: `Optimize for Suno delivery:${detectorSuffix}${voiceDetailsSuffix}${lockSuffix}\n\n${lyrics}`,
         temperature: 0.5,
         model: resolvedPrimary,
       })
@@ -953,14 +1027,14 @@ ${lyrics}`,
       try {
         const map = extractJsonObject(styleRaw)
         const nextStyle = asString(map.style)
-        const nextExclude = asString(map.exclude_styles)
+        const nextExclude = sanitizeExcludeStyles(asString(map.exclude_styles))
         if (nextStyle.length > 0) style = nextStyle
         if (nextExclude.length > 0) exclude = nextExclude
       } catch {
         if (styleRaw.trim().length > 0) style = styleRaw.trim()
       }
       style = truncateText(style, 900)
-      exclude = truncateText(exclude, 900)
+      exclude = truncateText(sanitizeExcludeStyles(exclude), 900)
       updatePass(styleIndex, {
         status: 'done',
         output: `Style:\n${style}\n\nExclude:\n${exclude}`,
@@ -1158,13 +1232,15 @@ Rewrite the full lyrics now.`,
     } else {
       const locksBlock = LineLockService.formatLocksPromptBlock(lockedLines)
       const lockSection = locksBlock.length === 0 ? '' : `\n${locksBlock}\n`
+      const detectorFlags = formatLocalCraftFlagsForPrompt(lyrics)
+      const detectorSection = detectorFlags ? `\n${detectorFlags}\n` : ''
       lyrics = await runPass({
         index,
         system: SystemPrompts.clicheRewriteSystem(),
         user: `Anti-slop polish for a RESCUED song (preserve original song idea + prioritize rescue notes):
 
 ${constraints}
-${lockSection}
+${lockSection}${detectorSection}
 ORIGINAL SONG IDEA / INTENT: ${input.originalIdea?.trim() || '(none)'}
 RESCUE NOTES / WHAT TO FIX: ${input.creatorNotes?.trim() || '(none)'}
 
@@ -1201,13 +1277,15 @@ ${lyrics}`,
     } else {
       const locksBlock = LineLockService.formatLocksPromptBlock(lockedLines)
       const lockSection = locksBlock.length === 0 ? '' : `\n${locksBlock}\n`
+      const detectorFlags = formatLocalCraftFlagsForPrompt(lyrics)
+      const detectorSection = detectorFlags ? `\n${detectorFlags}\n` : ''
       const optimized = await runPass({
         index: optimizeIndex,
         system: SystemPrompts.sunoOptimizeSystem(),
         user: `Optimize rescued lyrics for Suno delivery.
 
 ${constraints}
-${lockSection}
+${lockSection}${detectorSection}
 LYRICS:
 ${lyrics}`,
         temperature: 0.5,
@@ -1260,7 +1338,7 @@ ${lyrics}`,
         try {
           const map = extractJsonObject(styleRaw)
           const nextStyle = asString(map.style)
-          const nextExclude = asString(map.exclude_styles)
+          const nextExclude = sanitizeExcludeStyles(asString(map.exclude_styles))
           if (nextStyle.length > 0) style = nextStyle
           if (nextExclude.length > 0) exclude = nextExclude
         } catch {
@@ -1269,7 +1347,7 @@ ${lyrics}`,
           }
         }
         style = truncateText(style, 900)
-        exclude = truncateText(exclude, 900)
+        exclude = truncateText(sanitizeExcludeStyles(exclude), 900)
         updatePass(styleIndex, {
           status: 'done',
           output: `Style:\n${style}\n\nExclude:\n${exclude}`,
@@ -1439,6 +1517,11 @@ ${lyrics}`,
     const ideaBlock = formatIdeaPromptBlock(idea)
     const locksBlock = LineLockService.formatLocksPromptBlock(lockedLines)
     const lockSuffix = locksBlock.length === 0 ? '' : `\n\n${locksBlock}`
+    const voiceDetailsContext = formatVoiceAndRealDetailsBlock({
+      voiceRegister: idea.voiceRegister ?? 'auto',
+      realDetails: idea.realDetails,
+    })
+    const voiceDetailsSuffix = voiceDetailsContext ? `\n\n${voiceDetailsContext}` : ''
 
     let lyrics = await run(
       0,
@@ -1447,10 +1530,12 @@ ${lyrics}`,
       0.85,
       true,
     )
+    const draftFlags = formatLocalCraftFlagsForPrompt(lyrics, idea.realDetails)
+    const draftFlagsSuffix = draftFlags ? `\n\n${draftFlags}` : ''
     lyrics = await run(
       1,
       SystemPrompts.clicheRewriteSystem(),
-      `Rewrite for voice, rhyme, and anti-slop:\n\n${lyrics}\n\nSCENE BANK:\n${scenesJson}${lockSuffix}`,
+      `Rewrite for voice, rhyme, and anti-slop:\n\n${lyrics}${draftFlagsSuffix}${voiceDetailsSuffix}\n\nSCENE BANK:\n${scenesJson}${lockSuffix}`,
       0.75,
       true,
     )
@@ -1458,10 +1543,12 @@ ${lyrics}`,
 
     let title = ''
     let notes = ''
+    const clicheFlags = formatLocalCraftFlagsForPrompt(lyrics, idea.realDetails)
+    const clicheFlagsSuffix = clicheFlags ? `\n\n${clicheFlags}` : ''
     const optimized = await run(
       2,
       SystemPrompts.sunoOptimizeSystem(),
-      `Optimize for Suno delivery:${lockSuffix}\n\n${lyrics}`,
+      `Optimize for Suno delivery:${clicheFlagsSuffix}${voiceDetailsSuffix}${lockSuffix}\n\n${lyrics}`,
       0.5,
       false,
     )
@@ -1653,6 +1740,8 @@ ${lyrics}`,
   async sendChatProposal(params: {
     result: GenerationResult
     message: string
+    voiceRegister?: VoiceRegister
+    realDetails?: string
     onToken?: TokenCallback
     cancelToken?: PipelineCancellationToken
     model?: string
@@ -1662,8 +1751,13 @@ ${lyrics}`,
     proposedResult: GenerationResult | null
     titleSuggestions?: string[]
   }> {
+    const voiceDetailsBlock = formatVoiceAndRealDetailsBlock({
+      voiceRegister: params.voiceRegister,
+      realDetails: params.realDetails,
+    })
     const contextParts = [
       params.result.title.trim() ? `TITLE: ${params.result.title.trim()}` : '',
+      voiceDetailsBlock,
       `STYLE:\n${params.result.stylePrompt}`,
       params.result.excludeStyles.trim() ? `EXCLUDE:\n${params.result.excludeStyles}` : '',
       `CURRENT LYRICS:\n${params.result.lyrics}`,
@@ -1699,12 +1793,17 @@ ${lyrics}`,
           : typeof parsed.style === 'string' && parsed.style.trim().length > 0
             ? parsed.style.trim()
             : params.result.stylePrompt
-      const nextExclude =
+      const rawExclude =
         typeof parsed.excludeStyles === 'string'
           ? parsed.excludeStyles.trim()
           : typeof parsed.exclude_styles === 'string'
             ? parsed.exclude_styles.trim()
-            : params.result.excludeStyles
+            : null
+      const sanitizedExclude = rawExclude !== null ? sanitizeExcludeStyles(rawExclude) : null
+      const nextExclude =
+        sanitizedExclude !== null
+          ? sanitizedExclude || params.result.excludeStyles
+          : params.result.excludeStyles
 
       const changed =
         nextTitle !== params.result.title ||
@@ -1737,6 +1836,8 @@ ${lyrics}`,
   async refineWholeSong(params: {
     result: GenerationResult
     message: string
+    voiceRegister?: VoiceRegister
+    realDetails?: string
     onToken?: TokenCallback
     cancelToken?: PipelineCancellationToken
     model?: string

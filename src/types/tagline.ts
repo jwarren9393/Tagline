@@ -1,5 +1,13 @@
 export type SongMode = 'generate' | 'rescue'
 
+export type VoiceRegister =
+  | 'auto'
+  | 'conversational'
+  | 'vernacular'
+  | 'blunt'
+  | 'storyteller'
+  | 'poetic_restrained'
+
 export interface GenreTemplate {
   readonly id: string
   readonly label: string
@@ -83,6 +91,10 @@ export interface LyricRescueInput {
 
 export interface SongIdea {
   rawIdea: string
+  /** Optional real memories, timeframes, habits, spoken quotes, or raw lines to weave in / protect verbatim. */
+  realDetails?: string
+  /** Optional spoken voice & phrasing register (defaults to 'auto'). */
+  voiceRegister?: VoiceRegister
   mode?: SongMode
   /** True when the session started from a blank session or direct Suno paste. */
   isDirectPaste?: boolean
@@ -239,6 +251,7 @@ export interface VibeProfile {
   excludeSeed?: string
   genreId?: string | null
   moods?: string[]
+  voiceRegister?: VoiceRegister
   createdAt?: string
   updatedAt?: string
   [key: string]: unknown

@@ -76,6 +76,11 @@ export function FieldWandSheet({
 
 const LYRICS_QUICK_DIRECTIONS: ReadonlyArray<{ label: string; instruction: string }> = [
   {
+    label: 'Humanize voice',
+    instruction:
+      'Rewrite stiff or polite AI-English and repetitive "I + verb" chains into natural spoken phrasing with authentic contractions and cadence, while protecting hooks and quoted raw lines.',
+  },
+  {
     label: 'More specific',
     instruction: 'Make lines more specific with concrete imagery and sensory detail.',
   },

@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { getAllClicheTerms, kClicheFamilies } from '@/data/clicheFamilies'
 import { genreById, genresOrdered, kGenreTemplates, kMoodOptions, moodsOrdered } from '@/data/genreTemplates'
+import { kGoodLyricsFixture } from '@/data/evalFixtures'
 import { SystemPrompts } from '@/prompts/systemPrompts'
-import { ClicheDetector } from '@/services/clicheDetector'
+import {
+  ClicheDetector,
+  detectConsecutiveSubjectVerbLines,
+  formatLocalCraftFlagsForPrompt,
+} from '@/services/clicheDetector'
 import { LineLockService } from '@/services/lineLockService'
-import { SunoLimits } from '@/services/sunoLimits'
+import { SunoLimits, sanitizeExcludeStyles } from '@/services/sunoLimits'
 import { SyllableAnalyzer } from '@/services/syllableAnalyzer'
 import { TrackMatch } from '@/services/trackMatch'
 
@@ -76,8 +81,67 @@ My heart is broken in the neon lights
     const hits = ClicheDetector.scan(lyrics)
     expect(hits.some((h) => h.term === 'cold linoleum')).toBe(true)
     expect(hits.some((h) => h.term === 'neon lights')).toBe(true)
-    expect(kClicheFamilies.length).toBeGreaterThanOrEqual(20)
-    expect(getAllClicheTerms().length).toBeGreaterThan(80)
+    expect(kClicheFamilies.length).toBeGreaterThanOrEqual(24)
+    expect(getAllClicheTerms().length).toBeGreaterThan(110)
+  })
+
+  it('detects Tier-2 AI breakup prop closet clichés without false positives on the good fixture', () => {
+    expect(ClicheDetector.scan(kGoodLyricsFixture)).toEqual([])
+
+    const propClosetLyrics = `[Verse 1]
+Rain on the window glass won't stop tonight
+Screen door closing soft behind my back
+Phone face-down beside your coffee mug
+Cold side of the bed and an empty chair
+Sitting on the porch waiting in the dark
+Jaw clenched, knuckles turn white, gripping the counter
+Holding a ghost in both my hands, time to turn the page
+Nobody has to know I drink too fast at every table
+`
+    const hits = ClicheDetector.scan(propClosetLyrics)
+    const terms = hits.map((h) => h.term)
+    expect(terms).toContain('window glass')
+    expect(terms).toContain('screen door')
+    expect(terms).toContain('phone face-down')
+    expect(terms).toContain('your coffee mug')
+    expect(terms).toContain('cold side of the bed')
+    expect(terms).toContain('empty chair')
+    expect(terms).toContain('porch (empty/waiting)')
+    expect(terms).toContain('jaw clenched')
+    expect(terms).toContain('knuckles turn white')
+    expect(terms).toContain('gripping the counter')
+    expect(terms).toContain('ghost in both my hands')
+    expect(terms).toContain('turn the page')
+    expect(terms).toContain('nobody has to know')
+    expect(terms).toContain('drink too fast')
+    expect(terms).toContain('at every table')
+  })
+
+  it('flags 3+ consecutive "I + verb" diary narration lines within a section', () => {
+    expect(detectConsecutiveSubjectVerbLines(kGoodLyricsFixture)).toEqual([])
+
+    const diaryLyrics = `[Verse 1]
+I straightened up the pillows on the couch
+I turned away before you saw me cry
+I held my breath until the motor died
+I let the silence settle in the room
+
+[Chorus]
+Ten years gone in one long night
+I tried to laugh
+I missed the sign
+`
+    const runs = detectConsecutiveSubjectVerbLines(diaryLyrics)
+    expect(runs).toHaveLength(1)
+    expect(runs[0].sectionTag).toBe('[Verse 1]')
+    expect(runs[0].lines).toHaveLength(4)
+    expect(runs[0].startLineIndex).toBe(2)
+    expect(runs[0].endLineIndex).toBe(5)
+
+    const report = formatLocalCraftFlagsForPrompt(diaryLyrics)
+    expect(report).toContain('LOCAL DETECTOR FLAGS')
+    expect(report).toContain('[Verse 1]')
+    expect(report).toContain('I straightened up the pillows on the couch')
   })
 })
 
@@ -129,6 +193,15 @@ describe('SunoLimits', () => {
     expect(SunoLimits.evaluateExclude('a'.repeat(950)).label).toBe('950 / 1000')
     expect(SunoLimits.evaluateLyrics('a'.repeat(4200)).level).toBe('warning')
     expect(SunoLimits.evaluateLyrics('a'.repeat(5001)).level).toBe('overLimit')
+  })
+
+  it('sanitizes leaked lyric-craft terms out of Exclude Styles while keeping sonic tags', () => {
+    const dirty =
+      'EDM, cliché metaphors, trap, overwrought melodrama, explicit lyrics, auto-tune, prop-list filler, cheesy lyrics, lyric soprano, spoken word, heavy distortion'
+    expect(sanitizeExcludeStyles(dirty)).toBe(
+      'EDM, trap, auto-tune, lyric soprano, spoken word, heavy distortion',
+    )
+    expect(sanitizeExcludeStyles('cliché breakup imagery, purple prose')).toBe('')
   })
 })
 

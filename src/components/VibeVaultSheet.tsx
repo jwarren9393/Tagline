@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Plus, Trash2, X } from 'lucide-react'
+import { getVoiceRegisterOption } from '@/data/voiceRegisters'
 import { db } from '@/db/taglineDb'
-import type { VibeProfile } from '@/types/tagline'
+import type { VibeProfile, VoiceRegister } from '@/types/tagline'
 
 interface VibeVaultSheetProps {
   open: boolean
@@ -12,6 +13,7 @@ interface VibeVaultSheetProps {
     excludeSeed?: string
     genreId?: string | null
     moods?: string[]
+    voiceRegister?: VoiceRegister
   }
 }
 
@@ -57,6 +59,9 @@ export function VibeVaultSheet({
       excludeSeed: excludeSeed.trim() || undefined,
       genreId: currentSeed?.genreId ?? null,
       moods: currentSeed?.moods ?? [],
+      ...(currentSeed?.voiceRegister && currentSeed.voiceRegister !== 'auto'
+        ? { voiceRegister: currentSeed.voiceRegister }
+        : {}),
       createdAt: now,
       updatedAt: now,
     }
@@ -183,6 +188,11 @@ export function VibeVaultSheet({
                   {(v.moods?.length ?? 0) > 0 && (
                     <p className="text-[10px] text-mint mt-1">
                       Moods: {v.moods?.join(', ')}
+                    </p>
+                  )}
+                  {v.voiceRegister && v.voiceRegister !== 'auto' && (
+                    <p className="text-[10px] text-amber mt-0.5">
+                      Voice: {getVoiceRegisterOption(v.voiceRegister).label}
                     </p>
                   )}
                 </button>

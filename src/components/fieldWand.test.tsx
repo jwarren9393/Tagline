@@ -134,7 +134,7 @@ describe('Contextual Field Wand, Multi-Field Review & Upgraded AI Review', () =>
         field: 'exclude',
         label: 'Exclude Styles',
         cta: 'Suggest excludes',
-        responseText: 'glossy pop, autotune, hyperpop',
+        responseText: 'glossy pop, cliché metaphors, explicit lyrics, autotune, hyperpop',
         check: (c) =>
           expect(c.proposedResult.excludeStyles).toBe('glossy pop, autotune, hyperpop'),
       },
@@ -436,11 +436,19 @@ describe('Contextual Field Wand, Multi-Field Review & Upgraded AI Review', () =>
       />,
     )
 
-    // Quick-direction chips appear for lyrics mode
+    // Quick-direction chips appear for lyrics mode (including Humanize voice)
+    const humanizeChip = screen.getByRole('button', { name: 'Humanize voice' })
+    expect(humanizeChip).toBeInTheDocument()
     const chip = screen.getByRole('button', { name: 'Tighter rhymes' })
     expect(screen.getByRole('button', { name: 'More specific' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Trim length' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Punchier chorus' })).toBeInTheDocument()
+
+    // Tapping Humanize voice sets spoken-phrasing / anti-I+verb direction
+    await user.click(humanizeChip)
+    expect(screen.getByLabelText('Direction (optional)')).toHaveValue(
+      'Rewrite stiff or polite AI-English and repetitive "I + verb" chains into natural spoken phrasing with authentic contractions and cadence, while protecting hooks and quoted raw lines.',
+    )
 
     const currentBox = screen.getByLabelText('Current')
     expect(currentBox).toHaveValue('[Verse 1]\nOriginal draft line')

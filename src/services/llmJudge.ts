@@ -1,5 +1,6 @@
 import { SystemPrompts } from '@/prompts/systemPrompts'
 import { normalizeTitleSuggestions } from '@/services/fieldWand'
+import { sanitizeExcludeStyles } from '@/services/sunoLimits'
 import type { GenerationResult, LlmJudgeSummary } from '@/types/tagline'
 import { NanoGptClient, extractJsonObject } from '@/services/nanogptClient'
 
@@ -23,24 +24,29 @@ function optionalRewrite(raw: unknown, current: string): string | undefined {
 
 /**
  * Normalizes AI Review list items (strengths / suggestions).
- * Handles both structured arrays and legacy `;`-delimited strings
- * (including `.;` artifacts from joined sentences).
+ * Preserves JSON array elements intact — NEVER splits on `;` or `—` so rich,
+ * self-contained actionable edits stay together as a single checkbox.
+ * Only falls back to newline / bullet splitting when given a raw non-array string.
  */
 export function normalizeJudgeItems(
   items: readonly string[] | string | null | undefined,
 ): string[] {
   if (!items) return []
-  const rawList = Array.isArray(items) ? items : [items]
-  const out: string[] = []
-  for (const entry of rawList) {
-    if (typeof entry !== 'string') continue
-    const parts = entry
-      .split(/\s*;+\s*/)
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0)
-    out.push(...parts)
+  if (Array.isArray(items)) {
+    return items
+      .filter((entry): entry is string => typeof entry === 'string')
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0)
   }
-  return out
+
+  if (typeof items !== 'string') return []
+  const trimmed = items.trim()
+  if (!trimmed) return []
+
+  return trimmed
+    .split(/\r?\n+/)
+    .map((line) => line.trim().replace(/^(?:[-*•]|\d+[.)])\s+/, '').trim())
+    .filter((line) => line.length > 0)
 }
 
 /**
@@ -144,21 +150,34 @@ ${result.lyrics}`,
         map.style_rewrite ?? map.styleRewrite,
         result.stylePrompt,
       )
-      const excludeRewrite = optionalRewrite(
+      const rawExcludeRewrite = optionalRewrite(
         map.exclude_rewrite ?? map.excludeRewrite,
         result.excludeStyles,
       )
+      const excludeRewrite = rawExcludeRewrite
+        ? optionalRewrite(sanitizeExcludeStyles(rawExcludeRewrite), result.excludeStyles)
+        : undefined
       const titleSuggestions = normalizeTitleSuggestions(
         map.title_suggestions ?? map.titleSuggestions ?? map.titles,
         5,
       )
+      const rawStrengths = Array.isArray(map.strengths)
+        ? stringList(map.strengths)
+        : typeof map.strengths === 'string'
+          ? map.strengths
+          : []
+      const rawFixes = Array.isArray(map.fixes)
+        ? stringList(map.fixes)
+        : typeof map.fixes === 'string'
+          ? map.fixes
+          : []
 
       return createLlmJudgeResult({
         score: Number.isFinite(score) ? score : 0,
         maxScore: Number.isFinite(maxScore) && maxScore > 0 ? maxScore : 100,
         summary: summaryText,
-        strengths: normalizeJudgeItems(stringList(map.strengths)),
-        fixes: normalizeJudgeItems(stringList(map.fixes)),
+        strengths: normalizeJudgeItems(rawStrengths),
+        fixes: normalizeJudgeItems(rawFixes),
         ...(styleRewrite ? { styleRewrite } : {}),
         ...(excludeRewrite ? { excludeRewrite } : {}),
         ...(titleSuggestions.length > 0 ? { titleSuggestions } : {}),

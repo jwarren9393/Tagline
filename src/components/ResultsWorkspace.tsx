@@ -202,6 +202,8 @@ export function ResultsWorkspace({
         stylePrompt: result.stylePrompt,
         excludeStyles: result.excludeStyles,
         idea: idea.rawIdea,
+        realDetails: idea.realDetails,
+        voiceRegister: idea.voiceRegister,
         genreLabel: idea.genre?.label,
         moods: idea.moods,
         targetBpm: idea.targetBpm,
@@ -229,6 +231,9 @@ export function ResultsWorkspace({
       excludeSeed: result.excludeStyles.trim() || undefined,
       genreId: idea.genreId ?? null,
       moods: idea.moods ?? [],
+      ...(idea.voiceRegister && idea.voiceRegister !== 'auto'
+        ? { voiceRegister: idea.voiceRegister }
+        : {}),
       createdAt: now,
       updatedAt: now,
     }

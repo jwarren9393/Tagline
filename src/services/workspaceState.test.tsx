@@ -259,4 +259,135 @@ describe('workspaceState persistence & App restoration', () => {
     })
     expect(screen.getByDisplayValue('Keep editing me')).toBeInTheDocument()
   })
+
+  it('persists realDetails & voiceRegister across remount, clears on Clear, and saves/restores voiceRegister (never realDetails) in Vibe Vault', async () => {
+    const user = userEvent.setup()
+    const first = render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    )
+
+    // Defaults: realDetails empty with real placeholder, voiceRegister defaults to Auto
+    const realDetailsInput = screen.getByLabelText('Real details / lines to weave in (optional)')
+    expect(realDetailsInput).toHaveValue('')
+    expect(realDetailsInput).toHaveAttribute(
+      'placeholder',
+      expect.stringContaining("ten years"),
+    )
+    expect(
+      screen.getByRole('radio', { name: 'Auto (match genre)' }),
+    ).toHaveAttribute('aria-checked', 'true')
+
+    await user.type(screen.getByLabelText('Song idea'), 'Leaving the duplex after ten years')
+    await user.click(realDetailsInput)
+    await user.paste('Ten years of split rent; "I ain\'t waitin\' on another Friday"')
+    await user.click(screen.getByRole('radio', { name: 'Southern / soulful / colloquial' }))
+    expect(
+      screen.getByRole('radio', { name: 'Southern / soulful / colloquial' }),
+    ).toHaveAttribute('aria-checked', 'true')
+
+    // Save current vibe to Vibe Vault: voiceRegister is saved, realDetails is NOT
+    await user.click(screen.getByRole('button', { name: 'Vibe Vault' }))
+    await user.click(screen.getByRole('button', { name: 'Save current' }))
+    await user.type(screen.getByLabelText('Vibe name'), 'Front Porch Soul')
+    await user.type(screen.getByLabelText('Vibe style seed'), 'southern soul, warm organ, 74 BPM')
+    await user.click(screen.getByRole('button', { name: 'Save vibe' }))
+
+    await waitFor(async () => {
+      const savedVibes = await db.vibeVault.toArray()
+      expect(savedVibes).toHaveLength(1)
+      expect(savedVibes[0].voiceRegister).toBe('vernacular')
+      expect('realDetails' in savedVibes[0]).toBe(false)
+    })
+    await user.click(screen.getByRole('button', { name: 'Close Vibe Vault' }))
+
+    // Flush & remount -> realDetails and voiceRegister both restored
+    flushPendingWorkspaceWrites()
+    first.unmount()
+
+    const second = render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    )
+    expect(
+      screen.getByLabelText('Real details / lines to weave in (optional)'),
+    ).toHaveValue('Ten years of split rent; "I ain\'t waitin\' on another Friday"')
+    expect(
+      screen.getByRole('radio', { name: 'Southern / soulful / colloquial' }),
+    ).toHaveAttribute('aria-checked', 'true')
+
+    // Clear resets both realDetails and voiceRegister back to defaults
+    await user.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(screen.getByLabelText('Real details / lines to weave in (optional)')).toHaveValue('')
+    expect(
+      screen.getByRole('radio', { name: 'Auto (match genre)' }),
+    ).toHaveAttribute('aria-checked', 'true')
+
+    // Applying the saved Vibe Vault preset restores voiceRegister without injecting realDetails
+    await user.click(screen.getByRole('button', { name: 'Vibe Vault' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /^Front Porch Soul/i })).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole('button', { name: /^Front Porch Soul/i }))
+    expect(
+      screen.getByRole('radio', { name: 'Southern / soulful / colloquial' }),
+    ).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByLabelText('Real details / lines to weave in (optional)')).toHaveValue('')
+
+    second.unmount()
+  })
+
+  it('preserves realDetails and voiceRegister across Edit as new idea from Session', async () => {
+    const user = userEvent.setup()
+    const now = new Date().toISOString()
+    const saved: GenerationSession = {
+      id: 'sess_edit_new_idea',
+      createdAt: now,
+      updatedAt: now,
+      idea: {
+        rawIdea: 'Splitting rent for ten years',
+        realDetails: 'Ten years; "I ain\'t waitin\' on another Friday"',
+        voiceRegister: 'storyteller',
+        mode: 'generate',
+      },
+      result: {
+        title: 'Duplex Key',
+        lyrics: '[Verse 1]\nTen years of split rent',
+        stylePrompt: 'country soul, 78 BPM',
+        excludeStyles: 'EDM',
+      },
+      evalSummary: null,
+      versions: [],
+      pinned: false,
+      tags: [],
+    }
+    await upsertSession(saved)
+    saveActiveTab('session')
+    saveActiveSessionId(saved.id)
+
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Song title')).toHaveValue('Duplex Key')
+    })
+
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Edit as new idea' }))
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Song idea')).toHaveValue('Splitting rent for ten years')
+    })
+    expect(screen.getByLabelText('Real details / lines to weave in (optional)')).toHaveValue(
+      'Ten years; "I ain\'t waitin\' on another Friday"',
+    )
+    expect(
+      screen.getByRole('radio', { name: 'Plainspoken storyteller' }),
+    ).toHaveAttribute('aria-checked', 'true')
+  })
 })

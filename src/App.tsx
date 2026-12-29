@@ -65,6 +65,8 @@ import type {
 function createBlankNewIdea(): SongIdea {
   return {
     rawIdea: '',
+    realDetails: '',
+    voiceRegister: 'auto',
     mode: 'generate',
     titleHint: '',
     referenceVibes: '',
@@ -219,6 +221,8 @@ export default function App() {
     }
     const isEmpty =
       !newIdea.rawIdea.trim() &&
+      !(newIdea.realDetails ?? '').trim() &&
+      (!newIdea.voiceRegister || newIdea.voiceRegister === 'auto') &&
       !(newIdea.titleHint ?? '').trim() &&
       !(newIdea.referenceVibes ?? '').trim() &&
       !(newIdea.constraints ?? '').trim() &&
@@ -947,6 +951,8 @@ export default function App() {
       const { reply, proposedResult, titleSuggestions } = await pipeline.refineWholeSong({
         result: activeSession.result,
         message,
+        voiceRegister: activeSession.idea.voiceRegister,
+        realDetails: activeSession.idea.realDetails,
       })
       if (proposedResult) {
         setPendingChange({
@@ -1001,6 +1007,8 @@ export default function App() {
       const { reply, proposedResult } = await pipeline.refineWholeSong({
         result: activeSession.result,
         message,
+        voiceRegister: activeSession.idea.voiceRegister,
+        realDetails: activeSession.idea.realDetails,
       })
       const baseProposed = proposedResult ?? activeSession.result
       const merged: GenerationResult = {
