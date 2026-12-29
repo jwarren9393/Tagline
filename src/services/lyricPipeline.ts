@@ -2,8 +2,15 @@ import { getSettings, resolveFastModel } from '@/db/taglineDb'
 import { SystemPrompts } from '@/prompts/systemPrompts'
 import { ClicheDetector } from '@/services/clicheDetector'
 import {
+  DEFAULT_DNA_BORROW,
   InspirationDnaService,
   formatAudioProfileLines,
+  getDnaCadenceNotes,
+  getDnaSoundGrooveTags,
+  getDnaVocalTags,
+  resolveDnaBorrow,
+  sanitizeNameFreeTags,
+  stripReferenceNames,
 } from '@/services/inspirationDnaService'
 import { LineLockService } from '@/services/lineLockService'
 import {
@@ -268,31 +275,70 @@ export function formatIdeaPromptBlock(idea: SongIdea): string {
   }
   const dna = idea.inspiration
   if (dna) {
+    const borrow = resolveDnaBorrow(dna)
+    const forbidden = [dna.artist, dna.songTitle].filter(Boolean)
     const dnaParts: string[] = []
-    if (dna.artist?.trim() || dna.songTitle?.trim()) {
-      dnaParts.push(
-        `Reference: ${[dna.artist?.trim(), dna.songTitle?.trim()].filter(Boolean).join(' — ')}`,
-      )
+
+    if (borrow.vocals) {
+      const vocalTags = getDnaVocalTags(dna)
+      if (vocalTags.length > 0) {
+        dnaParts.push(`Vocals (name-free): ${vocalTags.join(', ')}`)
+      } else if (dna.vocalCharacter?.trim()) {
+        const cleanVocal = stripReferenceNames(dna.vocalCharacter, forbidden)
+        if (cleanVocal) dnaParts.push(`Vocal: ${cleanVocal}`)
+      }
     }
-    if (dna.summary?.trim()) dnaParts.push(`Summary: ${dna.summary.trim()}`)
-    if (dna.sonicPalette?.length) dnaParts.push(`Sonic palette: ${dna.sonicPalette.join(', ')}`)
-    if (dna.lyricCraft?.length) dnaParts.push(`Lyric craft: ${dna.lyricCraft.join(', ')}`)
-    if (dna.thematicTerritory?.length) {
-      dnaParts.push(`Thematic territory: ${dna.thematicTerritory.join(', ')}`)
+
+    if (borrow.soundGroove) {
+      const soundTags = getDnaSoundGrooveTags(dna)
+      if (soundTags.length > 0) {
+        dnaParts.push(`Sound & groove (name-free): ${soundTags.join(', ')}`)
+      }
+      if (dna.productionHints?.trim()) {
+        const cleanProd = stripReferenceNames(dna.productionHints, forbidden)
+        if (cleanProd) dnaParts.push(`Production: ${cleanProd}`)
+      }
+      if (dna.styleSeedHints?.trim()) {
+        const cleanSeed = stripReferenceNames(dna.styleSeedHints, forbidden)
+        if (cleanSeed) dnaParts.push(`Style seed hints: ${cleanSeed}`)
+      }
+      if (dna.musicBrainzTags?.length && soundTags.length === 0) {
+        const cleanMb = sanitizeNameFreeTags(dna.musicBrainzTags, forbidden)
+        if (cleanMb.length > 0) dnaParts.push(`Genre tags: ${cleanMb.join(', ')}`)
+      }
     }
-    if (dna.vocalCharacter?.trim()) dnaParts.push(`Vocal: ${dna.vocalCharacter.trim()}`)
-    if (dna.productionHints?.trim()) dnaParts.push(`Production: ${dna.productionHints.trim()}`)
-    if (dna.styleSeedHints?.trim()) dnaParts.push(`Style seed hints: ${dna.styleSeedHints.trim()}`)
-    if (dna.musicBrainzTags?.length) {
-      dnaParts.push(`MusicBrainz tags: ${dna.musicBrainzTags.join(', ')}`)
+
+    if (borrow.lyricCadence) {
+      const cadenceNotes = getDnaCadenceNotes(dna)
+      if (cadenceNotes.length > 0) {
+        dnaParts.push(`Lyric cadence (no copying): ${cadenceNotes.join('; ')}`)
+      } else if (dna.lyricCraft?.length) {
+        const cleanCraft = sanitizeNameFreeTags(dna.lyricCraft, forbidden)
+        if (cleanCraft.length > 0) dnaParts.push(`Lyric craft: ${cleanCraft.join(', ')}`)
+      }
     }
-    if (dna.avoidCopying?.length) dnaParts.push(`AVOID COPYING: ${dna.avoidCopying.join('; ')}`)
-    const audioLines = formatAudioProfileLines(dna.audioProfile)
-    if (audioLines) {
-      dnaParts.push(`Measured audio (${dna.audioProfile?.source ?? 'catalog'}):\n${audioLines}`)
+
+    if (borrow.tempoBpm) {
+      const audioLines = formatAudioProfileLines(dna.audioProfile)
+      if (audioLines) {
+        const safeAudio = audioLines
+          .split('\n')
+          .filter((l) => !/^Track:|^Album:/i.test(l.trim()))
+          .join('\n')
+        if (safeAudio.trim()) {
+          dnaParts.push(`Measured audio (${dna.audioProfile?.source ?? 'catalog'}):\n${safeAudio}`)
+        }
+      }
     }
+
+    if (dna.avoidCopying?.length) {
+      dnaParts.push(`AVOID COPYING: ${dna.avoidCopying.join('; ')}`)
+    }
+
     if (dnaParts.length > 0) {
-      lines.push(`\nINSPIRATION DNA (abstract formula only — NEVER copy):\n${dnaParts.join('\n')}`)
+      lines.push(
+        `\nINSPIRATION DNA (strictly name-free musical blueprint — NEVER leak artist names, song titles, or lyrics):\n${dnaParts.join('\n')}`,
+      )
     }
   }
   return lines.join('\n')
@@ -692,15 +738,31 @@ export class LyricPipeline {
           }
           try {
             const map = extractJsonObject(rawDna)
+            const forbidden = [existingDna?.artist ?? '', existingDna?.songTitle ?? ''].filter(Boolean)
+            const vocalTags = sanitizeNameFreeTags(
+              asStringList(map.vocal_tags ?? map.vocalTags),
+              forbidden,
+            )
+            const soundGrooveTags = sanitizeNameFreeTags(
+              asStringList(map.sound_groove_tags ?? map.soundGrooveTags),
+              forbidden,
+            )
+            const cadenceNotes = analysisLyrics
+              ? sanitizeNameFreeTags(asStringList(map.cadence_notes ?? map.cadenceNotes), forbidden)
+              : []
             dna = {
               ...dna,
               summary: asString(map.summary) || dna.summary,
-              sonicPalette: asStringList(map.sonic_palette),
-              lyricCraft: asStringList(map.lyric_craft),
+              vocalTags,
+              soundGrooveTags,
+              cadenceNotes,
+              borrow: existingDna?.borrow ?? { ...DEFAULT_DNA_BORROW },
+              sonicPalette: sanitizeNameFreeTags(asStringList(map.sonic_palette), forbidden),
+              lyricCraft: sanitizeNameFreeTags(asStringList(map.lyric_craft), forbidden),
               thematicTerritory: asStringList(map.thematic_territory),
-              vocalCharacter: asString(map.vocal_character),
-              productionHints: asString(map.production_hints),
-              styleSeedHints: asString(map.style_seed_hints),
+              vocalCharacter: stripReferenceNames(asString(map.vocal_character), forbidden),
+              productionHints: stripReferenceNames(asString(map.production_hints), forbidden),
+              styleSeedHints: stripReferenceNames(asString(map.style_seed_hints), forbidden),
               avoidCopying: asStringList(map.avoid_copying),
             }
           } catch {
@@ -718,13 +780,26 @@ export class LyricPipeline {
     let genreSeed = workingIdea.genre?.styleSeed ?? ''
     const excludeSeed = workingIdea.genre?.excludeSeed ?? ''
     const dna = workingIdea.inspiration
-    if (typeof dna?.audioProfile?.bpm === 'number' && Number.isFinite(dna.audioProfile.bpm)) {
-      const bpmBit = `${Math.round(dna.audioProfile.bpm)} BPM`
-      genreSeed = genreSeed.length === 0 ? bpmBit : `${bpmBit}, ${genreSeed}`
-    }
-    const dnaHints = dna?.styleSeedHints?.trim() ?? ''
-    if (dnaHints.length > 0) {
-      genreSeed = genreSeed.length === 0 ? dnaHints : `${genreSeed}, ${dnaHints}`
+    if (dna) {
+      const borrow = resolveDnaBorrow(dna)
+      const forbidden = [dna.artist, dna.songTitle].filter(Boolean)
+      if (borrow.tempoBpm && typeof dna.audioProfile?.bpm === 'number' && Number.isFinite(dna.audioProfile.bpm)) {
+        const bpmBit = `${Math.round(dna.audioProfile.bpm)} BPM`
+        genreSeed = genreSeed.length === 0 ? bpmBit : `${bpmBit}, ${genreSeed}`
+      }
+      if (borrow.vocals) {
+        const vocalSeed = getDnaVocalTags(dna).join(', ')
+        if (vocalSeed) {
+          genreSeed = genreSeed.length === 0 ? vocalSeed : `${genreSeed}, ${vocalSeed}`
+        }
+      }
+      if (borrow.soundGroove) {
+        const cleanHints = stripReferenceNames(dna.styleSeedHints ?? '', forbidden)
+        const soundSeed = cleanHints || getDnaSoundGrooveTags(dna).join(', ')
+        if (soundSeed) {
+          genreSeed = genreSeed.length === 0 ? soundSeed : `${genreSeed}, ${soundSeed}`
+        }
+      }
     }
 
     // Pass: scenes

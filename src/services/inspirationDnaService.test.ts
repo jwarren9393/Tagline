@@ -3,8 +3,11 @@ import { DeezerClient } from '@/services/deezerClient'
 import { GeniusClient, scrubGeniusLyrics } from '@/services/geniusClient'
 import {
   InspirationDnaService,
+  buildDnaVibeSeed,
   computeInspirationFingerprint,
+  sanitizeNameFreeTags,
 } from '@/services/inspirationDnaService'
+import { SystemPrompts } from '@/prompts/systemPrompts'
 import { LyricPipeline, formatIdeaPromptBlock } from '@/services/lyricPipeline'
 import { MusicBrainzClient } from '@/services/musicbrainzClient'
 import { NanoGptClient, type ChatRequestOptions } from '@/services/nanogptClient'
@@ -341,5 +344,138 @@ describe('Inspiration DNA clients & service', () => {
     expect(formatted).toContain('BPM: 112')
     expect(formatted).toContain('Duration: 205s')
     expect(formatted).toContain('Gain: -8.10 dB')
+    // Raw artist/song names never leak into downstream prompt blocks
+    expect(formatted).not.toContain('Test Artist')
+    expect(formatted).not.toContain('Reference Track')
+  })
+
+  it('extracts name-free Vocal, Sound & Groove, and Cadence layers and sanitizes leaked artist names', async () => {
+    const mb = { lookupArtist: vi.fn(async () => ({ name: 'The Weeknd', type: 'Person', country: 'CA', tags: ['r&b'] })) } as unknown as MusicBrainzClient
+    const deezer = {
+      lookupTrack: vi.fn(async () => ({
+        id: '1',
+        title: 'Wicked Games',
+        artistName: 'The Weeknd',
+        albumTitle: 'Trilogy',
+        bpm: 114,
+        durationSec: 325,
+        gainDb: -7,
+        rank: 99,
+        link: '',
+      })),
+    } as unknown as DeezerClient
+    const genius = {
+      lookupSong: vi.fn(async () => ({
+        title: '',
+        fullTitle: '',
+        artistName: '',
+        url: '',
+        lyrics: '',
+        skipped: true,
+      })),
+    } as unknown as GeniusClient
+
+    const llm = new NanoGptClient()
+    vi.spyOn(llm, 'chat').mockResolvedValue(
+      JSON.stringify({
+        summary: 'Nocturnal, airy R&B slow-burn with wide hall reverb.',
+        vocal_tags: [
+          'lyric tenor',
+          'falsetto',
+          'sounds like The Weeknd',
+          'airy/breathy',
+        ],
+        sound_groove_tags: [
+          'half-time trap bounce',
+          'lush 90s hall reverb',
+          'Wicked Games vibe',
+          'warm analog tape',
+        ],
+        cadence_notes: ['Short punchy couplets — should be cleared when no excerpt'],
+        style_seed_hints: 'dark R&B, The Weeknd style, half-time bounce, warm analog tape',
+        vocal_character: 'breathy tenor, sounds like The Weeknd',
+      }),
+    )
+
+    const svc = new InspirationDnaService(llm, { musicBrainz: mb, deezer, genius })
+    const dna = await svc.extract({
+      artist: 'The Weeknd',
+      song: 'Wicked Games',
+      lyricsExcerpt: '',
+    })
+
+    expect(dna.vocalTags).toEqual(['lyric tenor', 'falsetto', 'airy/breathy'])
+    expect(dna.soundGrooveTags).toEqual([
+      'half-time trap bounce',
+      'lush 90s hall reverb',
+      'warm analog tape',
+    ])
+    // No lyric excerpt provided → cadenceNotes forced empty
+    expect(dna.cadenceNotes).toEqual([])
+    expect(dna.borrow).toEqual({
+      vocals: true,
+      soundGroove: true,
+      tempoBpm: true,
+      lyricCadence: true,
+    })
+
+    // Hard guardrail check across vibe seed and style hints
+    expect(dna.styleSeedHints?.toLowerCase()).not.toContain('weeknd')
+    expect(buildDnaVibeSeed(dna).toLowerCase()).not.toContain('weeknd')
+    expect(
+      sanitizeNameFreeTags(['close-mic', 'in the style of Sade', 'smoky'], ['Sade']),
+    ).toEqual(['close-mic', 'smoky'])
+
+    // Artist-safe Style wand prompt enforces name-free translation
+    const styleWandSys = SystemPrompts.fieldWandSystem('style')
+    expect(styleWandSys).toMatch(/NEVER output any artist name/i)
+    expect(styleWandSys).toMatch(/sounds like/i)
+  })
+
+  it('filters DNA layers passed into formatIdeaPromptBlock based on Borrow What? toggles', () => {
+    const baseDna = {
+      artist: 'Reference Artist',
+      songTitle: 'Reference Song',
+      vocalTags: ['baritone', 'dry close-mic'],
+      soundGrooveTags: ['swung groove', 'warm analog tape'],
+      cadenceNotes: ['Tight 8-syllable conversational couplets'],
+      styleSeedHints: 'swung groove, warm analog tape',
+      audioProfile: { bpm: 92, durationSeconds: 210, source: 'deezer' },
+    }
+
+    const vocalsOnly = formatIdeaPromptBlock({
+      rawIdea: 'A totally different synth-pop idea',
+      inspiration: {
+        ...baseDna,
+        borrow: {
+          vocals: true,
+          soundGroove: false,
+          tempoBpm: false,
+          lyricCadence: false,
+        },
+      },
+    })
+    expect(vocalsOnly).toContain('baritone, dry close-mic')
+    expect(vocalsOnly).not.toContain('swung groove')
+    expect(vocalsOnly).not.toContain('92')
+    expect(vocalsOnly).not.toContain('Tight 8-syllable')
+    expect(vocalsOnly).not.toContain('Reference Artist')
+
+    const grooveAndBpm = formatIdeaPromptBlock({
+      rawIdea: 'New hook',
+      inspiration: {
+        ...baseDna,
+        borrow: {
+          vocals: false,
+          soundGroove: true,
+          tempoBpm: true,
+          lyricCadence: false,
+        },
+      },
+    })
+    expect(grooveAndBpm).not.toContain('baritone')
+    expect(grooveAndBpm).toContain('swung groove')
+    expect(grooveAndBpm).toContain('BPM: 92')
+    expect(grooveAndBpm).not.toContain('Tight 8-syllable')
   })
 })

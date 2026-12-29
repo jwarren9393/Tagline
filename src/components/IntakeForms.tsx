@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   Bookmark,
+  BookmarkPlus,
+  Check,
   ChevronDown,
   Dna,
   Loader2,
@@ -17,20 +19,39 @@ import {
   WandButton,
   type FieldWandRequest,
 } from '@/components/FieldWandSheet'
+import { GlossaryButton, GlossarySheet } from '@/components/GlossarySheet'
 import {
   ReviewChangesSheet,
   type PendingSongChange,
 } from '@/components/ReviewChangesSheet'
 import { VibeVaultSheet } from '@/components/VibeVaultSheet'
 import { genreById, genresOrdered, moodsOrdered } from '@/data/genreTemplates'
-import { getSettings, saveSettings } from '@/db/taglineDb'
+import { appendStyleTerm, findGlossaryEntry } from '@/data/musicGlossary'
+import { db, getSettings, saveSettings } from '@/db/taglineDb'
 import {
+  GlossaryService,
+  getCachedGlossaryExplanation,
+  type GlossaryAiExplanation,
+} from '@/services/glossaryService'
+import {
+  buildDnaVibeSeed,
+  dnaHasLayerData,
   formatDnaPreviewLine,
   getDetectedDnaBpm,
+  getDnaCadenceNotes,
   getDnaPhrasingNote,
+  getDnaSoundGrooveTags,
+  getDnaVocalTags,
+  resolveDnaBorrow,
 } from '@/services/inspirationDnaService'
 import { RESCUE_MODE_PRESETS, matchRescuePreset } from '@/services/lyricPipeline'
-import type { InspirationDna, LyricRescueInput, SongIdea, VibeProfile } from '@/types/tagline'
+import type {
+  InspirationDna,
+  InspirationDnaBorrow,
+  LyricRescueInput,
+  SongIdea,
+  VibeProfile,
+} from '@/types/tagline'
 
 const RESCUE_INTENT_STARTERS = [
   'More emotional punch',
@@ -86,6 +107,7 @@ interface NewSongIntakeProps {
     song: string
     lyricsExcerpt: string
   }) => Promise<InspirationDna>
+  glossaryService?: GlossaryService
 }
 
 export function NewSongIntake({
@@ -96,6 +118,7 @@ export function NewSongIntake({
   running,
   onProposeChange,
   onExtractDna,
+  glossaryService,
 }: NewSongIntakeProps) {
   const selectedMoods = idea.moods ?? []
   const [favoriteGenres, setFavoriteGenres] = useState<string[]>([])
@@ -104,8 +127,20 @@ export function NewSongIntake({
   const [vibeVaultOpen, setVibeVaultOpen] = useState(false)
   const [dnaBusy, setDnaBusy] = useState(false)
   const [dnaError, setDnaError] = useState<string | null>(null)
+  const [dnaSaveNotice, setDnaSaveNotice] = useState<string | null>(null)
+  const [selectedDnaTag, setSelectedDnaTag] = useState<string | null>(null)
+  const [tagAiLoading, setTagAiLoading] = useState(false)
+  const [tagAiError, setTagAiError] = useState<string | null>(null)
+  const [tagAiResult, setTagAiResult] = useState<Record<string, GlossaryAiExplanation>>({})
+  const [glossaryOpen, setGlossaryOpen] = useState(false)
+  const [glossaryQuery, setGlossaryQuery] = useState('')
   const [wandRequest, setWandRequest] = useState<FieldWandRequest | null>(null)
   const [localPendingChange, setLocalPendingChange] = useState<PendingSongChange | null>(null)
+
+  const resolvedGlossaryService = useMemo(
+    () => glossaryService ?? new GlossaryService(),
+    [glossaryService],
+  )
 
   const handlePropose = (change: PendingSongChange) => {
     if (onProposeChange) {
@@ -140,10 +175,18 @@ export function NewSongIntake({
   const detectedDnaBpm = getDetectedDnaBpm(dna)
   const dnaPreviewLine = formatDnaPreviewLine(dna)
   const dnaPhrasingNote = getDnaPhrasingNote(dna)
+  const dnaVocalTags = getDnaVocalTags(dna)
+  const dnaSoundGrooveTags = getDnaSoundGrooveTags(dna)
+  const dnaCadenceNotes = getDnaCadenceNotes(dna)
+  const dnaBorrow = resolveDnaBorrow(dna)
+  const dnaLayers = dnaHasLayerData(dna)
   const hasDnaPreview = Boolean(
     dna?.summary ||
       dnaPreviewLine ||
       dnaPhrasingNote ||
+      dnaVocalTags.length > 0 ||
+      dnaSoundGrooveTags.length > 0 ||
+      dnaCadenceNotes.length > 0 ||
       dna?.audioProfile ||
       (dna?.musicBrainzTags?.length ?? 0) > 0,
   )
@@ -193,10 +236,85 @@ export function NewSongIntake({
     onChange({ ...idea, inspiration: empty ? null : next })
   }
 
+  function toggleDnaBorrow(layer: keyof InspirationDnaBorrow) {
+    if (!dna) return
+    updateInspirationField({
+      borrow: {
+        ...dnaBorrow,
+        [layer]: !dnaBorrow[layer],
+      },
+    })
+  }
+
+  async function handleSaveDnaToVibeVault() {
+    if (!dna) return
+    const styleSeed = buildDnaVibeSeed(dna)
+    if (!styleSeed) {
+      setDnaError('No extracted vocal or sound tags available to save yet.')
+      return
+    }
+    const now = new Date().toISOString()
+    const baseName =
+      idea.titleHint?.trim() ||
+      (dna.songTitle?.trim() ? `${dna.songTitle.trim()} Blueprint` : '') ||
+      (dna.artist?.trim() ? `${dna.artist.trim()} Blueprint` : '') ||
+      'DNA Vibe Blueprint'
+    const profile: VibeProfile = {
+      id: `vibe_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      name: baseName,
+      description: 'Saved from Inspiration DNA (name-free vocal + sound/groove tags)',
+      styleSeed,
+      genreId: idea.genreId ?? null,
+      moods: idea.moods ?? [],
+      createdAt: now,
+      updatedAt: now,
+    }
+    await db.vibeVault.put(profile)
+    setDnaError(null)
+    setDnaSaveNotice(`Saved “${profile.name}” to Vibe Vault.`)
+  }
+
+  function handleSelectDnaTag(tag: string) {
+    setTagAiError(null)
+    setSelectedDnaTag((curr) => (curr === tag ? null : tag))
+  }
+
+  async function handleExplainDnaTag(tag: string) {
+    const key = tag.trim().toLowerCase()
+    const cached = tagAiResult[key] ?? getCachedGlossaryExplanation(tag)
+    if (cached) {
+      setTagAiResult((prev) => ({ ...prev, [key]: cached }))
+      setTagAiError(null)
+      return
+    }
+    const localEntry = findGlossaryEntry(tag)
+    setTagAiLoading(true)
+    setTagAiError(null)
+    try {
+      const explained = await resolvedGlossaryService.explainTerm({
+        term: tag,
+        category: localEntry?.category,
+        localMeaning: localEntry?.meaning,
+      })
+      setTagAiResult((prev) => ({ ...prev, [key]: explained }))
+    } catch (err) {
+      setTagAiError(err instanceof Error ? err.message : 'Could not fetch AI explanation.')
+    } finally {
+      setTagAiLoading(false)
+    }
+  }
+
+  function openGlossaryForTerm(term = '') {
+    setGlossaryQuery(term)
+    setGlossaryOpen(true)
+  }
+
   async function handleAnalyzeDna() {
     if (!onExtractDna || !canAnalyzeDna) return
     setDnaBusy(true)
     setDnaError(null)
+    setDnaSaveNotice(null)
+    setSelectedDnaTag(null)
     try {
       const extracted = await onExtractDna({
         artist: dnaArtist,
@@ -539,11 +657,17 @@ export function NewSongIntake({
         icon={<Dna className="h-4 w-4 text-mint" />}
         title={<span className="text-sm font-semibold text-text">Inspiration DNA</span>}
         badge={
-          dna?.summary ? (
+          hasDnaPreview ? (
             <span className="rounded-full border border-mint/40 bg-mint/10 px-2 py-0.5 text-[10px] font-mono text-mint">
               Ready
             </span>
           ) : undefined
+        }
+        actions={
+          <GlossaryButton
+            label="Musical Terms Glossary"
+            onClick={() => openGlossaryForTerm('')}
+          />
         }
         toggleLabel="Toggle Inspiration DNA section"
         contentClassName="mt-3 space-y-3"
@@ -630,10 +754,16 @@ export function NewSongIntake({
           </p>
         )}
 
+        {dnaSaveNotice && (
+          <p role="status" className="text-[11px] text-mint">
+            {dnaSaveNotice}
+          </p>
+        )}
+
         {hasDnaPreview && (
           <div
             data-testid="dna-preview-card"
-            className="rounded-lg border border-mint/30 bg-ink-soft p-3 space-y-2 text-xs"
+            className="rounded-lg border border-mint/30 bg-ink-soft p-3 space-y-3 text-xs"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
@@ -644,14 +774,14 @@ export function NewSongIntake({
                 ) : (
                   <p className="font-medium text-text">DNA extracted</p>
                 )}
-                {dnaPhrasingNote && (
+                {dnaPhrasingNote && dnaCadenceNotes.length === 0 && (
                   <p className="text-[11px] text-text-muted mt-0.5 truncate">
                     Phrasing: {dnaPhrasingNote}
                   </p>
                 )}
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                 {detectedDnaBpm !== null && (
                   <button
                     type="button"
@@ -663,8 +793,18 @@ export function NewSongIntake({
                 )}
                 <button
                   type="button"
+                  onClick={() => void handleSaveDnaToVibeVault()}
+                  className="inline-flex items-center gap-1 rounded-full border border-mint/50 bg-mint/10 px-2.5 py-1 text-[11px] font-medium text-mint hover:bg-mint/20 transition-colors cursor-pointer"
+                >
+                  <BookmarkPlus className="h-3 w-3" />
+                  Save to Vibe Vault
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     setDnaError(null)
+                    setDnaSaveNotice(null)
+                    setSelectedDnaTag(null)
                     onChange({ ...idea, inspiration: null })
                   }}
                   className="inline-flex items-center gap-1 rounded-full border border-line bg-ink-elevated px-2.5 py-1 text-[11px] text-text-muted hover:text-text cursor-pointer"
@@ -675,12 +815,230 @@ export function NewSongIntake({
               </div>
             </div>
 
+            {/* Borrow What? 4 layer toggle chips */}
+            <div className="space-y-1.5 pt-1 border-t border-line/60">
+              <span className="block text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+                Borrow what?
+              </span>
+              <div
+                role="group"
+                aria-label="Borrow DNA layers"
+                className="flex flex-wrap gap-1.5"
+              >
+                {(
+                  [
+                    { key: 'vocals', label: 'Vocals', available: dnaLayers.vocals },
+                    {
+                      key: 'soundGroove',
+                      label: 'Sound & groove',
+                      available: dnaLayers.soundGroove,
+                    },
+                    { key: 'tempoBpm', label: 'Tempo / BPM', available: dnaLayers.tempoBpm },
+                    {
+                      key: 'lyricCadence',
+                      label: 'Lyric cadence',
+                      available: dnaLayers.lyricCadence,
+                    },
+                  ] as const
+                ).map((item) => {
+                  const checked = dnaBorrow[item.key] && item.available
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      aria-pressed={checked}
+                      disabled={!item.available}
+                      onClick={() => toggleDnaBorrow(item.key)}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                        checked
+                          ? 'border-mint bg-mint/15 text-mint'
+                          : 'border-line bg-ink-elevated text-text-muted hover:text-text'
+                      }`}
+                    >
+                      {checked && <Check className="h-3 w-3 shrink-0" />}
+                      <span>{item.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
             {dna?.summary && (
               <p className="text-[11px] text-text leading-relaxed">{dna.summary}</p>
+            )}
+
+            {/* Clickable extracted Vocals tags */}
+            {dnaVocalTags.length > 0 && (
+              <div className="space-y-1">
+                <span className="block text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+                  Vocals (tap to define)
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {dnaVocalTags.map((tag) => {
+                    const active = selectedDnaTag === tag
+                    return (
+                      <button
+                        key={`v-${tag}`}
+                        type="button"
+                        aria-expanded={active}
+                        onClick={() => handleSelectDnaTag(tag)}
+                        className={`rounded-full border px-2.5 py-0.5 text-[11px] transition-colors cursor-pointer ${
+                          active
+                            ? 'border-amber bg-amber/20 text-amber font-medium'
+                            : 'border-amber/40 bg-amber/10 text-text hover:border-amber'
+                        }`}
+                      >
+                        {tag}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Clickable extracted Sound & groove tags */}
+            {dnaSoundGrooveTags.length > 0 && (
+              <div className="space-y-1">
+                <span className="block text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+                  Sound & groove (tap to define)
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {dnaSoundGrooveTags.map((tag) => {
+                    const active = selectedDnaTag === tag
+                    return (
+                      <button
+                        key={`s-${tag}`}
+                        type="button"
+                        aria-expanded={active}
+                        onClick={() => handleSelectDnaTag(tag)}
+                        className={`rounded-full border px-2.5 py-0.5 text-[11px] transition-colors cursor-pointer ${
+                          active
+                            ? 'border-mint bg-mint/20 text-mint font-medium'
+                            : 'border-mint/35 bg-ink-elevated text-text hover:border-mint'
+                        }`}
+                      >
+                        {tag}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Inline tap-to-define popover */}
+            {selectedDnaTag && (() => {
+              const localEntry = findGlossaryEntry(selectedDnaTag)
+              const tagKey = selectedDnaTag.trim().toLowerCase()
+              const aiInfo = tagAiResult[tagKey] ?? getCachedGlossaryExplanation(selectedDnaTag)
+              return (
+                <div
+                  role="region"
+                  aria-label={`Definition for ${selectedDnaTag}`}
+                  data-testid="dna-tag-popover"
+                  className="rounded-lg border border-amber/40 bg-ink-elevated p-2.5 space-y-2 text-xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-semibold text-amber">{selectedDnaTag}</span>
+                      {localEntry && (
+                        <span className="ml-1.5 rounded-full border border-line bg-ink-soft px-1.5 py-0.5 text-[10px] text-text-muted">
+                          {localEntry.category}
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="Close definition"
+                      onClick={() => setSelectedDnaTag(null)}
+                      className="text-text-muted hover:text-text cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  {localEntry ? (
+                    <div className="space-y-0.5">
+                      <p className="text-[11px] text-text leading-relaxed">{localEntry.meaning}</p>
+                      <p className="text-[11px] text-mint">Vibe: {localEntry.vibeCue}</p>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-text-muted">
+                      No exact local match yet — tap Explain deeper with AI for a plain-English breakdown.
+                    </p>
+                  )}
+
+                  {aiInfo && (
+                    <div className="rounded-md border border-mint/30 bg-ink-soft p-2 space-y-1 text-[11px]">
+                      <p className="text-text leading-relaxed">{aiInfo.deeperExplanation}</p>
+                      {aiInfo.examples.length > 0 && (
+                        <p className="text-text-muted">
+                          <span className="text-mint font-medium">Examples:</span>{' '}
+                          {aiInfo.examples.join(' · ')}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {tagAiError && (
+                    <p role="alert" className="text-[11px] text-danger">
+                      {tagAiError}
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      disabled={tagAiLoading}
+                      onClick={() => void handleExplainDnaTag(selectedDnaTag)}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-amber hover:underline cursor-pointer disabled:opacity-60"
+                    >
+                      {tagAiLoading ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3 w-3" />
+                      )}
+                      {aiInfo ? 'Explain deeper with AI (cached)' : 'Explain deeper with AI'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openGlossaryForTerm(selectedDnaTag)}
+                      className="inline-flex items-center gap-1 text-[11px] text-mint hover:underline cursor-pointer"
+                    >
+                      Open in Glossary
+                    </button>
+                  </div>
+                </div>
+              )
+            })()}
+
+            {dnaCadenceNotes.length > 0 && (
+              <div className="space-y-1">
+                <span className="block text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+                  Lyric cadence
+                </span>
+                <ul className="list-disc list-inside text-[11px] text-text-muted space-y-0.5">
+                  {dnaCadenceNotes.map((note) => (
+                    <li key={note}>{note}</li>
+                  ))}
+                </ul>
+              </div>
             )}
           </div>
         )}
       </CollapsibleSection>
+
+      <GlossarySheet
+        open={glossaryOpen}
+        initialQuery={glossaryQuery}
+        onClose={() => setGlossaryOpen(false)}
+        service={resolvedGlossaryService}
+        onAddTerm={(term) =>
+          onChange({
+            ...idea,
+            referenceVibes: appendStyleTerm(idea.referenceVibes ?? '', term),
+          })
+        }
+      />
 
       <VibeVaultSheet
         open={vibeVaultOpen}
@@ -732,6 +1090,7 @@ export function RescueIntake({
 }: RescueIntakeProps) {
   const [wandRequest, setWandRequest] = useState<FieldWandRequest | null>(null)
   const [localPendingChange, setLocalPendingChange] = useState<PendingSongChange | null>(null)
+  const [glossaryOpen, setGlossaryOpen] = useState(false)
 
   const handlePropose = (change: PendingSongChange) => {
     if (onProposeChange) {
@@ -1009,25 +1368,31 @@ export function RescueIntake({
             <label htmlFor="rescue-style" className="block text-xs font-medium text-text-muted">
               Original Style (optional)
             </label>
-            <WandButton
-              label="Original Style"
-              disabled={running}
-              onClick={() =>
-                setWandRequest({
-                  field: 'style',
-                  label: 'Original Style',
-                  currentValue: rescue.stylePrompt ?? '',
-                  context: {
-                    title: rescue.title,
-                    lyrics: rescue.lyrics,
-                    excludeStyles: rescue.excludeStyles,
-                    idea: wandIdeaContext,
-                    targetBpm: rescue.targetBpm ?? idea.targetBpm,
-                  },
-                  onApplyValue: (nextVal) => updateRescue({ stylePrompt: nextVal }),
-                })
-              }
-            />
+            <div className="flex items-center gap-1.5">
+              <GlossaryButton
+                label="Musical Terms Glossary for Original Style"
+                onClick={() => setGlossaryOpen(true)}
+              />
+              <WandButton
+                label="Original Style"
+                disabled={running}
+                onClick={() =>
+                  setWandRequest({
+                    field: 'style',
+                    label: 'Original Style',
+                    currentValue: rescue.stylePrompt ?? '',
+                    context: {
+                      title: rescue.title,
+                      lyrics: rescue.lyrics,
+                      excludeStyles: rescue.excludeStyles,
+                      idea: wandIdeaContext,
+                      targetBpm: rescue.targetBpm ?? idea.targetBpm,
+                    },
+                    onApplyValue: (nextVal) => updateRescue({ stylePrompt: nextVal }),
+                  })
+                }
+              />
+            </div>
           </div>
           <AutoGrowTextarea
             id="rescue-style"
@@ -1092,6 +1457,16 @@ export function RescueIntake({
           </button>
         )}
       </div>
+
+      <GlossarySheet
+        open={glossaryOpen}
+        onClose={() => setGlossaryOpen(false)}
+        onAddTerm={(term) =>
+          updateRescue({
+            stylePrompt: appendStyleTerm(rescue.stylePrompt ?? '', term),
+          })
+        }
+      />
 
       <FieldWandSheet
         request={wandRequest}

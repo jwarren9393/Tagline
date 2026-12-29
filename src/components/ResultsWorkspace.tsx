@@ -25,10 +25,12 @@ import {
   WandButton,
   type FieldWandRequest,
 } from '@/components/FieldWandSheet'
+import { GlossaryButton, GlossarySheet } from '@/components/GlossarySheet'
 import {
   ReviewChangesSheet,
   type PendingSongChange,
 } from '@/components/ReviewChangesSheet'
+import { appendStyleTerm } from '@/data/musicGlossary'
 import {
   downloadTextFile,
   encodeSessionFile,
@@ -126,6 +128,7 @@ export function ResultsWorkspace({
   // Contextual AI Wand state
   const [wandRequest, setWandRequest] = useState<FieldWandRequest | null>(null)
   const [localPendingChange, setLocalPendingChange] = useState<PendingSongChange | null>(null)
+  const [glossaryOpen, setGlossaryOpen] = useState(false)
 
   // Compact "Refine whole song" modal
   const [wholeSongOpen, setWholeSongOpen] = useState(false)
@@ -647,6 +650,10 @@ export function ResultsWorkspace({
         actions={
           <>
             <GaugePill gauge={styleGauge} />
+            <GlossaryButton
+              label="Musical Terms Glossary for Style Prompt"
+              onClick={() => setGlossaryOpen(true)}
+            />
             <WandButton
               label="Style Prompt"
               disabled={Boolean(busyAction)}
@@ -806,6 +813,17 @@ export function ResultsWorkspace({
       )}
 
       {/* Field Wand modal */}
+      <GlossarySheet
+        open={glossaryOpen}
+        onClose={() => setGlossaryOpen(false)}
+        onAddTerm={(term) =>
+          onUpdateResult({
+            ...result,
+            stylePrompt: appendStyleTerm(result.stylePrompt, term),
+          })
+        }
+      />
+
       <FieldWandSheet
         request={wandRequest}
         onClose={() => setWandRequest(null)}

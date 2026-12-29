@@ -46,8 +46,8 @@ export const FIELD_WAND_META: Record<WandFieldMode, FieldWandMeta> = {
     label: 'Style',
     heading: 'Style prompt wand',
     description:
-      'Describe the sound in plain English (or leave blank to polish) for a front-loaded, Suno-ready Style prompt.',
-    placeholder: 'e.g., 90s Memphis rap meets gritty blues rock, slower…',
+      'Describe the sound or artist vibe in plain English (artist names are translated into name-free, Suno-safe tags).',
+    placeholder: 'e.g., vocals like early Weeknd, beat like 90s southern soul…',
     ctaLabel: 'Rewrite style',
   },
   exclude: {

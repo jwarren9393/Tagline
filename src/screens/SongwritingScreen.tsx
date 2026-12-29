@@ -25,10 +25,12 @@ import {
   WandButton,
   type FieldWandRequest,
 } from '@/components/FieldWandSheet'
+import { GlossaryButton, GlossarySheet } from '@/components/GlossarySheet'
 import {
   ReviewChangesSheet,
   type PendingSongChange,
 } from '@/components/ReviewChangesSheet'
+import { appendStyleTerm } from '@/data/musicGlossary'
 import { ClicheDetector } from '@/services/clicheDetector'
 import {
   createBlankDraft,
@@ -103,6 +105,7 @@ export function SongwritingScreen({
   const [loading, setLoading] = useState(true)
   const [wandRequest, setWandRequest] = useState<FieldWandRequest | null>(null)
   const [localPendingChange, setLocalPendingChange] = useState<PendingSongChange | null>(null)
+  const [glossaryOpen, setGlossaryOpen] = useState(false)
 
   const handlePropose = (change: PendingSongChange) => {
     if (onProposeChange) {
@@ -789,22 +792,28 @@ export function SongwritingScreen({
             <label htmlFor="write-genre-mood" className="block text-[11px] font-medium text-text-muted">
               Target genre / mood
             </label>
-            <WandButton
-              label="Target genre / mood"
-              onClick={() =>
-                setWandRequest({
-                  field: 'style',
-                  label: 'Target genre / mood',
-                  currentValue: activeDraft.targetGenreMood ?? '',
-                  context: {
-                    title: activeDraft.title,
-                    lyrics: activeDraft.lyrics,
-                    targetBpm: bpm,
-                  },
-                  onApplyValue: (nextVal) => updateActiveDraft({ targetGenreMood: nextVal }),
-                })
-              }
-            />
+            <div className="flex items-center gap-1.5">
+              <GlossaryButton
+                label="Musical Terms Glossary for Target genre / mood"
+                onClick={() => setGlossaryOpen(true)}
+              />
+              <WandButton
+                label="Target genre / mood"
+                onClick={() =>
+                  setWandRequest({
+                    field: 'style',
+                    label: 'Target genre / mood',
+                    currentValue: activeDraft.targetGenreMood ?? '',
+                    context: {
+                      title: activeDraft.title,
+                      lyrics: activeDraft.lyrics,
+                      targetBpm: bpm,
+                    },
+                    onApplyValue: (nextVal) => updateActiveDraft({ targetGenreMood: nextVal }),
+                  })
+                }
+              />
+            </div>
           </div>
           <input
             id="write-genre-mood"
@@ -1527,6 +1536,16 @@ export function SongwritingScreen({
           </div>
         </div>
       )}
+      <GlossarySheet
+        open={glossaryOpen}
+        onClose={() => setGlossaryOpen(false)}
+        onAddTerm={(term) =>
+          updateActiveDraft({
+            targetGenreMood: appendStyleTerm(activeDraft.targetGenreMood ?? '', term),
+          })
+        }
+      />
+
       <FieldWandSheet
         request={wandRequest}
         onClose={() => setWandRequest(null)}

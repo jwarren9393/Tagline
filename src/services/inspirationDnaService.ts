@@ -27,7 +27,172 @@ import {
   extractJsonObject,
   type TokenCallback,
 } from '@/services/nanogptClient'
-import type { AudioProfile, InspirationDna } from '@/types/tagline'
+import type { AudioProfile, InspirationDna, InspirationDnaBorrow } from '@/types/tagline'
+
+export const DEFAULT_DNA_BORROW: InspirationDnaBorrow = {
+  vocals: true,
+  soundGroove: true,
+  tempoBpm: true,
+  lyricCadence: true,
+}
+
+export function resolveDnaBorrow(dna: InspirationDna | null | undefined): InspirationDnaBorrow {
+  return {
+    vocals: dna?.borrow?.vocals ?? true,
+    soundGroove: dna?.borrow?.soundGroove ?? true,
+    tempoBpm: dna?.borrow?.tempoBpm ?? true,
+    lyricCadence: dna?.borrow?.lyricCadence ?? true,
+  }
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function buildForbiddenNamePatterns(names: readonly string[]): RegExp[] {
+  const out: RegExp[] = []
+  for (const raw of names) {
+    const clean = raw.trim()
+    if (clean.length < 3) continue
+    out.push(new RegExp(`\\b${escapeRegExp(clean)}\\b`, 'i'))
+    // Also catch distinctive multi-word artist/song tokens >= 4 chars when unambiguous?
+    // Keep it tight to exact full name (case-insensitive) plus hyphen/apostrophe variants.
+  }
+  return out
+}
+
+const REFERENCE_PHRASE_PATTERNS: readonly RegExp[] = [
+  /\bsounds?\s+like\b/i,
+  /\bin\s+the\s+style\s+of\b/i,
+  /\breminds?\s+me\s+of\b/i,
+  /\btype\s+beat\b/i,
+  /\bakin\s+to\b/i,
+]
+
+/**
+ * Strips any tag containing the reference artist/song name or "sounds like X" phrasing.
+ * Secondary safety net alongside the hard prompt guardrail.
+ */
+export function sanitizeNameFreeTags(
+  tags: readonly string[],
+  forbiddenNames: readonly string[] = [],
+): string[] {
+  const namePatterns = buildForbiddenNamePatterns(forbiddenNames)
+  const seen = new Set<string>()
+  const out: string[] = []
+
+  for (const raw of tags) {
+    const cleaned = raw
+      .trim()
+      .replace(/^(?:[-*•]|\d+[.)])\s*/, '')
+      .replace(/^["'“”‘’]+|["'“”‘’]+$/g, '')
+      .trim()
+    if (!cleaned) continue
+    if (REFERENCE_PHRASE_PATTERNS.some((re) => re.test(cleaned))) continue
+    if (namePatterns.some((re) => re.test(cleaned))) continue
+    const key = cleaned.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(cleaned)
+  }
+  return out
+}
+
+/**
+ * Removes reference artist/song names or "sounds like ..." clauses from comma-separated
+ * or prose style hints so reference names never leak into Style prompts.
+ */
+export function stripReferenceNames(
+  text: string,
+  forbiddenNames: readonly string[] = [],
+): string {
+  const trimmed = text.trim()
+  if (!trimmed) return ''
+  const namePatterns = buildForbiddenNamePatterns(forbiddenNames)
+  if (namePatterns.length === 0 && !REFERENCE_PHRASE_PATTERNS.some((re) => re.test(trimmed))) {
+    return trimmed
+  }
+  const parts = trimmed
+    .split(/,\s*/)
+    .map((part) => part.trim())
+    .filter((part) => {
+      if (!part) return false
+      if (REFERENCE_PHRASE_PATTERNS.some((re) => re.test(part))) return false
+      return !namePatterns.some((re) => re.test(part))
+    })
+  return parts.join(', ').trim()
+}
+
+export function getDnaVocalTags(dna: InspirationDna | null | undefined): string[] {
+  if (!dna) return []
+  const forbidden = [dna.artist, dna.songTitle].filter(Boolean)
+  if (Array.isArray(dna.vocalTags) && dna.vocalTags.length > 0) {
+    return sanitizeNameFreeTags(dna.vocalTags, forbidden)
+  }
+  const fallback = dna.vocalCharacter?.trim()
+  if (!fallback) return []
+  const split = fallback
+    .split(/[,;]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0 && s.length <= 42)
+  return sanitizeNameFreeTags(split.length > 0 ? split : [fallback], forbidden).slice(0, 8)
+}
+
+export function getDnaSoundGrooveTags(dna: InspirationDna | null | undefined): string[] {
+  if (!dna) return []
+  const forbidden = [dna.artist, dna.songTitle].filter(Boolean)
+  if (Array.isArray(dna.soundGrooveTags) && dna.soundGrooveTags.length > 0) {
+    return sanitizeNameFreeTags(dna.soundGrooveTags, forbidden)
+  }
+  const combined = [...(dna.sonicPalette ?? []), ...(dna.musicBrainzTags ?? [])]
+  return sanitizeNameFreeTags(combined, forbidden).slice(0, 8)
+}
+
+export function getDnaCadenceNotes(dna: InspirationDna | null | undefined): string[] {
+  if (!dna) return []
+  const forbidden = [dna.artist, dna.songTitle].filter(Boolean)
+  if (Array.isArray(dna.cadenceNotes) && dna.cadenceNotes.length > 0) {
+    return sanitizeNameFreeTags(dna.cadenceNotes, forbidden)
+  }
+  const hadExcerpt =
+    Boolean(dna.pastedExcerpt?.trim()) ||
+    Boolean(dna.sources?.includes('user_paste')) ||
+    Boolean(dna.sources?.includes('genius'))
+  if (!hadExcerpt) return []
+  return sanitizeNameFreeTags(dna.lyricCraft ?? [], forbidden).slice(0, 4)
+}
+
+export function dnaHasLayerData(dna: InspirationDna | null | undefined): {
+  vocals: boolean
+  soundGroove: boolean
+  tempoBpm: boolean
+  lyricCadence: boolean
+} {
+  return {
+    vocals: getDnaVocalTags(dna).length > 0 || Boolean(dna?.vocalCharacter?.trim()),
+    soundGroove:
+      getDnaSoundGrooveTags(dna).length > 0 ||
+      Boolean(dna?.productionHints?.trim()) ||
+      Boolean(dna?.styleSeedHints?.trim()),
+    tempoBpm: getDetectedDnaBpm(dna) !== null,
+    lyricCadence: getDnaCadenceNotes(dna).length > 0,
+  }
+}
+
+/**
+ * Builds a clean, strictly name-free Style seed from extracted vocal + sound/groove tags
+ * suitable for saving directly to the Dexie Vibe Vault.
+ */
+export function buildDnaVibeSeed(dna: InspirationDna | null | undefined): string {
+  if (!dna) return ''
+  const forbidden = [dna.artist, dna.songTitle].filter(Boolean)
+  const combined = sanitizeNameFreeTags(
+    [...getDnaSoundGrooveTags(dna), ...getDnaVocalTags(dna)],
+    forbidden,
+  )
+  if (combined.length > 0) return combined.join(', ')
+  return stripReferenceNames(dna.styleSeedHints ?? '', forbidden)
+}
 
 export class InspirationDnaError extends Error {
   constructor(message: string) {
@@ -148,6 +313,8 @@ export function formatDnaPreviewLine(dna: InspirationDna | null | undefined): st
 
 export function getDnaPhrasingNote(dna: InspirationDna | null | undefined): string | null {
   if (!dna) return null
+  const cadence = getDnaCadenceNotes(dna)
+  if (cadence.length > 0) return cadence[0]
   const hadExcerpt =
     Boolean(dna.pastedExcerpt?.trim()) ||
     Boolean(dna.sources?.includes('user_paste')) ||
@@ -161,6 +328,9 @@ export function getDnaPhrasingNote(dna: InspirationDna | null | undefined): stri
 export function isInspirationDnaEmpty(dna: InspirationDna): boolean {
   return (
     !dna.summary?.trim() &&
+    !(dna.vocalTags && dna.vocalTags.length > 0) &&
+    !(dna.soundGrooveTags && dna.soundGrooveTags.length > 0) &&
+    !(dna.cadenceNotes && dna.cadenceNotes.length > 0) &&
     !(dna.sonicPalette && dna.sonicPalette.length > 0) &&
     !(dna.lyricCraft && dna.lyricCraft.length > 0) &&
     !(dna.thematicTerritory && dna.thematicTerritory.length > 0) &&
@@ -353,6 +523,20 @@ export class InspirationDnaService {
 
     try {
       const map = extractJsonObject(raw)
+      const forbiddenNames = [a, s].filter(Boolean)
+      const vocalTags = sanitizeNameFreeTags(
+        asStringList(map.vocal_tags ?? map.vocalTags),
+        forbiddenNames,
+      )
+      const soundGrooveTags = sanitizeNameFreeTags(
+        asStringList(map.sound_groove_tags ?? map.soundGrooveTags),
+        forbiddenNames,
+      )
+      const rawCadence = asStringList(map.cadence_notes ?? map.cadenceNotes)
+      const cadenceNotes = analysisLyrics
+        ? sanitizeNameFreeTags(rawCadence, forbiddenNames)
+        : []
+
       // IMPORTANT: Intentionally do NOT copy `geniusHint.lyrics` onto the returned object.
       const dna: InspirationDna = {
         artist: a,
@@ -360,14 +544,33 @@ export class InspirationDnaService {
         pastedExcerpt: pasted || undefined,
         sourceFingerprint,
         summary: asString(map.summary),
-        sonicPalette: asStringList(map.sonic_palette ?? map.sonicPalette),
-        lyricCraft: asStringList(map.lyric_craft ?? map.lyricCraft),
+        vocalTags,
+        soundGrooveTags,
+        cadenceNotes,
+        borrow: { ...DEFAULT_DNA_BORROW },
+        sonicPalette: sanitizeNameFreeTags(
+          asStringList(map.sonic_palette ?? map.sonicPalette),
+          forbiddenNames,
+        ),
+        lyricCraft: sanitizeNameFreeTags(
+          asStringList(map.lyric_craft ?? map.lyricCraft),
+          forbiddenNames,
+        ),
         thematicTerritory: asStringList(map.thematic_territory ?? map.thematicTerritory),
         avoidCopying: asStringList(map.avoid_copying ?? map.avoidCopying),
-        vocalCharacter: asString(map.vocal_character ?? map.vocalCharacter),
-        productionHints: asString(map.production_hints ?? map.productionHints),
-        styleSeedHints: asString(map.style_seed_hints ?? map.styleSeedHints),
-        musicBrainzTags: [...mbHint.tags],
+        vocalCharacter: stripReferenceNames(
+          asString(map.vocal_character ?? map.vocalCharacter),
+          forbiddenNames,
+        ),
+        productionHints: stripReferenceNames(
+          asString(map.production_hints ?? map.productionHints),
+          forbiddenNames,
+        ),
+        styleSeedHints: stripReferenceNames(
+          asString(map.style_seed_hints ?? map.styleSeedHints),
+          forbiddenNames,
+        ),
+        musicBrainzTags: sanitizeNameFreeTags([...mbHint.tags], forbiddenNames),
         sources,
         geniusUrl: geniusHint.url || undefined,
         geniusTitle: geniusHint.fullTitle || geniusHint.title || undefined,

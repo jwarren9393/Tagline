@@ -4,7 +4,7 @@
 >
 > **Agent guide:** [`AGENTS.md`](AGENTS.md) · **User guide:** [`README.md`](README.md)
 >
-> **Last updated:** 2026-12-29 · **Phase:** Collapsible Sections, `New` Tab Layout & Inspiration DNA Polish · **Tests:** 124
+> **Last updated:** 2026-12-29 · **Phase:** Deep Inspiration DNA, Artist-Safe Style Wands & Musical Terms Glossary · **Tests:** 129
 
 ---
 
@@ -53,6 +53,7 @@ Tagline/
     ├── data/
     │   ├── clicheFamilies.ts   # 20 classic + AI pastiche cliché families
     │   ├── genreTemplates.ts   # 48 genre templates + mood options + favorite-first sorters
+    │   ├── musicGlossary.ts    # 91 curated Suno-useful musical terms across 5 categories + fuzzy matcher, search & `appendStyleTerm` helper
     │   └── evalFixtures.ts     # Synthetic good vs bad fixtures for regression gate
     ├── db/
     │   └── taglineDb.ts        # Dexie `tagline_pwa` (sessions cap 200 with auto version dedupe, vibeVault, drafts, voiceMemos, kv)
@@ -70,8 +71,9 @@ Tagline/
     │   ├── musicbrainzClient.ts # Browser client for /api/dna/musicbrainz (artist tags)
     │   ├── deezerClient.ts     # Browser client for /api/dna/deezer (BPM, duration, gain) with strict TrackMatch
     │   ├── geniusClient.ts     # Browser client for /api/dna/genius (skipped-safe, ephemeral lyrics scrubbing)
-    │   ├── inspirationDnaService.ts # Orchestrates MB/Deezer/Genius enrichment + abstract DNA extraction (no Genius persistence)
-    │   ├── inspirationDnaService.test.ts
+    │   ├── inspirationDnaService.ts # Orchestrates MB/Deezer/Genius enrichment + strictly name-free 3-layer Vocal/Sonic/Cadence blueprint, Borrow toggles & Vibe Vault seed helper (no Genius persistence)
+    │   ├── inspirationDnaService.test.ts # DNA clients, ephemeral Genius guard, name-free sanitization, Borrow What? filtering & artist-safe Style wand prompt tests (7 tests)
+    │   ├── glossaryService.ts  # Session-cached AI explainer (`fastModel` / active model) for Musical Terms Glossary & zero-hit definitions
     │   ├── diffService.ts      # LCS line diff, unified formatter, section tag extraction & revertSection
     │   ├── versionHistory.ts   # SongVersion snapshot helpers (cap 20, `Original paste` label helper, dedupe/prune `Restored:` chains, delete & keep-current-only)
     │   ├── diffAndVersions.test.ts
@@ -100,7 +102,9 @@ Tagline/
     │   ├── EvalPanel.tsx            # Unified collapsible AI Review card (strengths, selectable suggestions, optional Style/Exclude rewrite checkboxes, 3–5 Title idea chips, `Apply selected (N)`)
     │   ├── FieldWandSheet.tsx       # Reusable `WandButton` (`✨`) + `FieldWandSheet` modal (editable `CURRENT` sized per field, `lyrics` quick-direction chips, `title` chips + `style`/`exclude`/`lyrics`/`idea` routed to `ReviewChangesSheet`)
     │   ├── fieldWand.test.tsx       # FieldWandService, FieldWandSheet (editable CURRENT, Cancel discard, quick chips), multi-field ReviewChangesSheet, upgraded AI Review, wand attachment & Refine whole song tests (8 tests)
-    │   ├── IntakeForms.tsx          # NewSongIntake (`idea` & `title` wands) & RescueIntake (`title`, `lyrics`, `style`, `exclude` wands + Open in Session)
+    │   ├── GlossarySheet.tsx        # Compact global Musical Terms Glossary modal (`GlossaryButton`), search, category pills, `Copy`, `+ Add`, `Explain deeper with AI`, zero-hit AI fallback & session cache
+    │   ├── glossary.test.tsx        # Curated dataset, GlossarySheet filtering/add/caching/zero-hit fallback, DNA Borrow toggles, Save to Vibe Vault & tap-to-define popover tests (3 tests)
+    │   ├── IntakeForms.tsx          # NewSongIntake (`idea` & `title` wands, DNA 3-layer preview w/ Borrow toggles, Save to Vibe Vault, tap-to-define chips, Glossary trigger) & RescueIntake (`title`, `lyrics`, `style`, `exclude` wands, Glossary trigger + Open in Session)
     │   ├── PipelineProgressCard.tsx # Throttled live SSE preview, Cancel & Resume from failed pass
     │   ├── PwaUpdateHost.tsx        # Prompt-mode service worker update bridge (`virtual:pwa-register/react`)
     │   ├── ResultsWorkspace.tsx     # Single-screen Session workspace (Title/Lyrics/Style/Exclude w/ `✨` wands & exact char gauges, `Refine whole song` modal, `AI Review`, Undo/Redo, Versions popover, `⋯ More`)
@@ -173,3 +177,4 @@ Tagline/
 - **Rescue Controls Overhaul, Placeholder Cleanup & History Search Fix Pass ✅ Complete:** Added 3 one-tap **Rescue mode preset pills** (`Light polish`, `Heavy remaster`, `Vibe shift`) above 6 amber toggle switches (`Preserve structure`, `Tighten verse length`, `Rewrite chorus`, `Punch up rhymes`, `Cut clichés / AI-slop`, `Remaster Style`) wired into `lyricPipeline.ts` and `systemPrompts.ts` (skipping the Style remaster LLM pass when `remasterStyle` is off to leave the pasted Style prompt untouched) plus 4 tappable starter chips under `Your intent / thoughts`; ensured blank `Write` drafts start with empty `title`/`lyrics` and real `placeholder` attributes and added placeholders to blank `Session` fields; wrapped `.studio-input`/`.studio-btn-*` in `@layer components` in `src/index.css` so Tailwind utility overrides like `pl-10` work properly and fixed the `HistoryScreen` search icon overlap with `pointer-events-none`.
 - **Split Rescue Intent Fields Pass ✅ Complete:** Split the overloaded Rescue intent box into two distinct optional fields — **`Original song idea / intent`** (`originalIdea` — preserve meaning, story, POV, and emotional core) and **`Rescue notes / what to fix`** (`creatorNotes` — cleanup/fix directions with the 4 starter chips underneath), both starting empty with focused placeholders; wired both clearly labeled sections into `formatRescuePromptBlock`, Rescue pipeline passes (Diagnose, Rewrite, Anti-slop, Style remaster), and `FieldWandSheet` contexts while preserving both across `Edit rescue paste` and `Re-rescue`.
 - **Collapsible Sections, `New` Tab Layout & Inspiration DNA Polish Pass ✅ Complete:** Added reusable accessible `CollapsibleSection.tsx` (open by default, chevron + `aria-expanded` + descriptive toggle labels) applied to **Session** (`Lyrics`, `Style Prompt`, `Exclude Styles` — keeping char gauge, `✨` wand, and `Copy` accessible in the header), **Rescue** (`Rescue controls`, `Original lyrics`), and **New** (`Inspiration DNA`); moved the `New` tab `Generate` trigger to a compact top-right amber square icon button (`h-11 w-11 rounded-xl`) beside the `Tagline` heading; placed `Vibe Vault`/`Clear` compactly below `Constraints` and reordered `Genre template`, `Mood`, and `Target BPM` above `Inspiration DNA`; replaced DNA API jargon with plain English and added a compact preview card (`BPM · duration · tags` + one-line phrasing note when an excerpt was analyzed), one-tap **`Use BPM`**, and **`Clear DNA`**; removed the static read-only `Inspiration DNA` info card from `SettingsScreen`.
+- **Deep Inspiration DNA, Artist-Safe Style Wands & Musical Terms Glossary Pass ✅ Complete:** Upgraded `inspirationDnaService.ts` / `systemPrompts.ts` / `tagline.ts` to extract strictly **name-free, Suno-safe** 3-layer blueprints (`vocalTags`, `soundGrooveTags`, `cadenceNotes` when an excerpt is provided) with hard sanitization stripping reference artist/song names and `"sounds like"` phrases; added 4 **"Borrow what?"** toggle chips (`Vocals`, `Sound & groove`, `Tempo / BPM`, `Lyric cadence`) inside the DNA preview card that filter what enters `lyricPipeline.ts` + **`Save to Vibe Vault`** saving extracted name-free tags to Dexie `vibeVault`; updated the `style` wand prompt (`fieldWandSystem('style')`) to translate artist/era references into name-free Suno-safe tags; built `musicGlossary.ts` (91 curated terms across 5 categories), `glossaryService.ts` (in-memory session cache), and `GlossarySheet.tsx` (`GlossaryButton` next to Style headers on `Session`/`Rescue`/`Write` and inside `Inspiration DNA` on `New`, search, category pills, `Copy`, `+ Add`, **`Explain deeper with AI`** on every card, and zero-hit **`Ask AI to define "<query>"`** fallback); rendered extracted DNA tags as clickable chips with an inline tap-to-define popover + AI explainer + Glossary shortcut.

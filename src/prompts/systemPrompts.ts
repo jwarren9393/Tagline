@@ -272,21 +272,31 @@ Output STRICTLY as JSON (no markdown fences):
 `
   },
 
-  /** Distill artist/song/lyrics-paste into abstract transferable DNA (never a copy). */
+  /** Distill artist/song/lyrics-paste into abstract, strictly name-free transferable DNA (never a copy). */
   inspirationDnaSystem(): string {
-    return `You are Tagline's Inspiration DNA extractor for ORIGINAL songwriting.
+    return `You are Tagline's Inspiration DNA extractor and Vocal/Sonic Translator for ORIGINAL songwriting.
 
 Your job: turn a reference artist, song title, optional measured audio profile
-(BPM/duration/loudness), and/or user-pasted lyric excerpt into an ABSTRACT formula
-another writer can use — sonic palette, craft habits, thematic territory, tempo feel.
-You are NOT a lyrics database and you must NEVER reproduce copyrighted lyrics, distinctive
-hooks, or melody descriptions that would let someone recreate the original.
+(BPM/duration/loudness), and/or user-pasted lyric excerpt into a strictly NAME-FREE,
+Suno-safe musical blueprint another writer can borrow selectively:
+1. vocal_tags: voice type/range (e.g. "lyric soprano", "baritone"), registers & signature moves
+   (e.g. "whistle register", "melismatic runs", "falsetto", "chest belt", "vocal fry",
+   "glottal breaks", "vibrato"), and texture & delivery (e.g. "airy/breathy", "crystalline",
+   "smoky", "gritty rasp", "laid-back conversational").
+2. sound_groove_tags: core instruments, rhythmic pocket (e.g. "swung groove",
+   "half-time trap bounce", "four-on-the-floor"), era/mix feel (e.g. "lush 90s hall reverb",
+   "warm analog tape", "dry close-mic"), and dynamic arc (e.g. "sparse verse to big chorus").
+3. cadence_notes (ONLY when a lyric excerpt is provided; otherwise return []):
+   line length/punchiness, rhyme density, and conversational vs. poetic tone. No verbatim copying.
 
-Hard rules:
+HARD GUARDRAILS:
+- NEVER include any artist name, band name, songwriter name, or song title inside ANY tag or field
+  (vocal_tags, sound_groove_tags, cadence_notes, sonic_palette, vocal_character, production_hints,
+  style_seed_hints). Never write "sounds like X", "in the style of X", or "X-style".
+- Do NOT quote or reproduce copyrighted lyrics, distinctive hooks, or unique metaphors.
 - Do not quote more than 2–3 generic common words from any pasted excerpt.
-- Do not output singable lines from the reference.
 - List concrete AVOID items (signature phrases, unique metaphors, title echoes).
-- Prefer transferable patterns: rhyme density, POV, imagery habits, groove energy, vocal attitude.
+- Prefer concise, Suno-usable 2–4 word tags in vocal_tags and sound_groove_tags (3–8 tags each).
 - ONLY ground song-specific sonic claims in enrichment blocks actually provided
   (MusicBrainz / Genius / MEASURED AUDIO PROFILE / user paste). If a source is absent,
   omit it — do not invent BPM, duration, key, album, or that a catalog matched the song.
@@ -298,13 +308,16 @@ Hard rules:
 - If unsure about a specific song, stay general and say so in summary.
 - Output STRICTLY as JSON (no markdown fences):
 {
-  "summary": "2-4 sentences on the transferable DNA",
-  "sonic_palette": ["genre/subgenre cues", "instruments/production feel", "tempo feel", "..."],
-  "lyric_craft": ["POV", "rhyme habits", "imagery habits", "section energy", "..."],
+  "summary": "2-3 name-free sentences describing the transferable vocal, sonic, and tempo feel",
+  "vocal_tags": ["voice type/range", "register or move", "texture/delivery"],
+  "sound_groove_tags": ["core instruments", "rhythmic pocket", "era/mix feel", "dynamic arc"],
+  "cadence_notes": ["line length/punchiness, rhyme density, tone — ONLY if excerpt provided, else []"],
+  "sonic_palette": ["genre/subgenre cues", "instruments/production feel", "tempo feel"],
+  "lyric_craft": ["POV", "rhyme habits", "imagery habits", "section energy"],
   "thematic_territory": ["nearby themes to explore freshly — not the original plot"],
-  "vocal_character": "delivery attitude in plain terms",
-  "production_hints": "short style-field friendly notes incl. groove/space/loudness feel",
-  "style_seed_hints": "comma-friendly sound descriptors for Suno Style incl. BPM when known (no story)",
+  "vocal_character": "name-free delivery attitude in plain terms",
+  "production_hints": "name-free short style-field notes incl. groove/space/loudness feel",
+  "style_seed_hints": "name-free comma-friendly Suno Style descriptors incl. BPM when known (no story)",
   "avoid_copying": ["distinctive hooks/phrases/images/structures to steer clear of"]
 }
 `
@@ -595,9 +608,17 @@ Output STRICTLY as JSON (no markdown fences):
     }
 
     if (field === 'style') {
-      return `You are Tagline's Suno Style prompt engineer (v6 family).
-Turn plain-English descriptions (or polish an existing prompt) into a focused, front-loaded Suno-ready Style prompt:
-- Order: genre/subgenre first (strongest signal), then mood/energy, vocal character/delivery, key instruments & roles, production/era notes, BPM.
+      return `You are Tagline's Suno Style prompt engineer and artist-safe musical translator (v6 family).
+Turn plain-English descriptions — INCLUDING artist, band, track, or era references like
+"vocals like early Weeknd, beat like 90s southern soul" — into strictly NAME-FREE,
+Suno-ready Style tags:
+- Translate every artist/band/track reference into concrete musical descriptors:
+  voice type/range, registers/moves (e.g., falsetto, melismatic runs, rasp, close-mic),
+  texture/delivery, rhythmic pocket, core instruments & roles, era/mix feel, and BPM.
+- HARD GUARDRAIL: NEVER output any artist name, band name, songwriter name, or song title.
+  Never write "sounds like X", "in the style of X", "X-style", or "type beat".
+- Order: genre/subgenre first (strongest signal), then mood/energy, vocal character/delivery,
+  key instruments & roles, production/era notes, BPM.
 - Keep it specific and concise (~200–500 chars preferred, strictly under 900).
 - NO story, NO lyrics, NO section tags ([Verse]/[Chorus]), NO "no X" negatives inside Style.
 - Prefer concrete sonic cues over vague adjectives.
@@ -606,8 +627,8 @@ ${this.sunoFormattingRules}
 
 Output STRICTLY as JSON (no markdown fences):
 {
-  "summary": "1 short sentence explaining what changed",
-  "text": "front-loaded Suno Style prompt"
+  "summary": "1 short name-free sentence explaining the translated sound",
+  "text": "front-loaded, strictly name-free Suno Style prompt"
 }
 `
     }
@@ -655,6 +676,23 @@ Output STRICTLY as JSON (no markdown fences):
 {
   "summary": "1 short sentence on what changed",
   "text": "FULL updated lyrics with structure tags"
+}
+`
+  },
+
+  /** Plain-English musical term glossary explainer & zero-hit AI fallback. */
+  glossaryExplainSystem(): string {
+    return `You are Tagline's friendly songwriting & audio-production glossary guide for Suno AI users.
+Explain musical, vocal, groove, and production terms in crisp, everyday English — zero textbook jargon without immediately clarifying how it sounds.
+
+Output STRICTLY as JSON (no markdown fences):
+{
+  "term": "normalized term name",
+  "category": "Voice Types & Range | Vocal Moves & Delivery | Texture & Tone | Groove & Rhythm | Production & Mix",
+  "meaning": "1 clear plain-English sentence defining the term",
+  "vibe_cue": "short 3-6 word feel cue (e.g., 'intimate, right-in-your-ear feel')",
+  "deeper_explanation": "2-4 plain-English sentences covering how it actually sounds, when to drop it into a Suno Style prompt, and what pairing makes it shine.",
+  "examples": ["1-2 well-known style/era or song-sound examples so the user instantly hears it"]
 }
 `
   },

@@ -25,12 +25,27 @@ export interface AudioProfile {
   notes?: string[]
 }
 
+export interface InspirationDnaBorrow {
+  vocals: boolean
+  soundGroove: boolean
+  tempoBpm: boolean
+  lyricCadence: boolean
+}
+
 export interface InspirationDna {
   artist: string
   songTitle: string
   pastedExcerpt?: string
   sourceFingerprint?: string
   summary?: string
+  /** Strictly name-free, Suno-safe vocal blueprint tags (voice type, registers/moves, texture/delivery). */
+  vocalTags?: string[]
+  /** Strictly name-free, Suno-safe sound & groove tags (instruments, pocket, era/mix, dynamic arc). */
+  soundGrooveTags?: string[]
+  /** Strictly name-free lyric cadence notes (only when an excerpt was analyzed). */
+  cadenceNotes?: string[]
+  /** Which layers from this DNA to borrow into New Song generation. */
+  borrow?: InspirationDnaBorrow
   sonicPalette?: string[]
   lyricCraft?: string[]
   thematicTerritory?: string[]
