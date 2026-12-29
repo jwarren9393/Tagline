@@ -30,6 +30,66 @@ interface HistoryScreenProps {
 
 type HistoryFilter = 'all' | 'rescue' | 'pinned'
 
+export function formatHistoryTimestamp(iso: string, now: Date = new Date()): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate()
+  if (sameDay) {
+    return `Today · ${time}`
+  }
+  const sameYear = date.getFullYear() === now.getFullYear()
+  const dayLabel = date.toLocaleDateString([], {
+    month: 'short',
+    day: 'numeric',
+    ...(sameYear ? {} : { year: 'numeric' }),
+  })
+  return `${dayLabel} · ${time}`
+}
+
+export function getShortModelName(modelId?: string): string {
+  const trimmed = (modelId ?? '').trim()
+  if (!trimmed) return ''
+  return trimmed.split('/').pop() || trimmed
+}
+
+export function getLyricPreview(session: GenerationSession): string {
+  const rawLyrics = session.result.lyrics ?? ''
+  const lines = rawLyrics
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !/^\[[^\]]+\]$/.test(line))
+  if (lines.length > 0) {
+    return lines.slice(0, 2).join(' / ')
+  }
+  return session.idea.rawIdea || session.result.stylePrompt || ''
+}
+
+function getEffectiveSessionBpm(session: GenerationSession): number | null {
+  const candidates = [
+    session.idea.targetBpm,
+    session.idea.rescue?.targetBpm,
+    session.idea.inspiration?.borrow?.tempoBpm !== false
+      ? session.idea.inspiration?.audioProfile?.bpm
+      : null,
+  ]
+  for (const val of candidates) {
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      return Math.round(val)
+    }
+  }
+  return null
+}
+
+function getSessionModeLabel(session: GenerationSession, isRescue: boolean): string {
+  if (session.idea.isDirectPaste) return 'paste'
+  if (isRescue) return 'rescue'
+  return 'generate'
+}
+
 export function HistoryScreen({ onOpenSession, onReusePrompt }: HistoryScreenProps) {
   const sessions = useLiveQuery(() => listSessions(), [], [] as GenerationSession[])
   const [query, setQuery] = useState('')
@@ -49,6 +109,7 @@ export function HistoryScreen({ onOpenSession, onReusePrompt }: HistoryScreenPro
         s.result.lyrics,
         s.result.stylePrompt,
         s.idea.rawIdea,
+        s.draftingModel ?? s.result.draftingModel ?? '',
         ...(s.tags ?? []),
       ]
         .join(' ')
@@ -217,6 +278,18 @@ export function HistoryScreen({ onOpenSession, onReusePrompt }: HistoryScreenPro
                     ? 'border-amber/40 bg-amber/10 text-amber'
                     : 'border-danger/40 bg-danger/10 text-danger'
               const tags = (s.tags ?? []).filter((t) => !(isRescue && t === 'rescue'))
+              const rawModelId = s.draftingModel ?? s.result.draftingModel ?? ''
+              const modelShort = getShortModelName(rawModelId)
+              const modeLabel = getSessionModeLabel(s, isRescue)
+              const bpm = getEffectiveSessionBpm(s)
+              const versionCount = s.versions?.length ?? 0
+              const previewText = getLyricPreview(s)
+              const timestamp = formatHistoryTimestamp(s.updatedAt || s.createdAt)
+              const reviewJudge = s.result.llmJudge ?? s.reviewHistory?.[0] ?? null
+              const reviewScore =
+                reviewJudge && reviewJudge.maxScore > 0
+                  ? Math.round((reviewJudge.score / reviewJudge.maxScore) * 100)
+                  : null
 
               return (
                 <li
@@ -233,28 +306,61 @@ export function HistoryScreen({ onOpenSession, onReusePrompt }: HistoryScreenPro
                         {s.result.title || 'Untitled Song'}
                       </button>
                       <p className="text-xs text-text-muted line-clamp-2 mt-0.5">
-                        {s.idea.rawIdea || s.result.stylePrompt}
+                        {previewText}
                       </p>
                     </div>
 
-                    <span
-                      className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-mono font-semibold ${evalTone}`}
-                    >
-                      {pct}%
-                    </span>
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <span
+                        title="Local Suno-readiness score"
+                        className={`rounded-full border px-2 py-0.5 text-[11px] font-mono font-semibold whitespace-nowrap ${evalTone}`}
+                      >
+                        Ready {pct}%
+                      </span>
+                      {reviewScore !== null && (
+                        <span
+                          title="AI Review score"
+                          className="rounded-full border border-line bg-ink-soft px-2 py-0.5 text-[10px] font-mono text-text-muted whitespace-nowrap"
+                        >
+                          Review {reviewScore}
+                        </span>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-line/50">
-                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-text-muted">
-                      <span>{new Date(s.updatedAt || s.createdAt).toLocaleDateString()}</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-line/50">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-text-muted min-w-0">
+                      {timestamp && <span className="whitespace-nowrap">{timestamp}</span>}
                       {s.pinned && (
                         <span className="rounded-full bg-amber/15 border border-amber/40 px-1.5 py-0.5 text-amber">
                           pinned
                         </span>
                       )}
-                      {isRescue && (
-                        <span className="rounded-full bg-mint/15 border border-mint/40 px-1.5 py-0.5 text-mint">
-                          rescue
+                      <span
+                        className={
+                          modeLabel === 'rescue'
+                            ? 'rounded-full bg-mint/10 border border-mint/30 px-1.5 py-0.5 text-mint'
+                            : 'rounded-full bg-ink-soft border border-line px-1.5 py-0.5 text-text-muted'
+                        }
+                      >
+                        {modeLabel}
+                      </span>
+                      {modelShort && (
+                        <span
+                          title={rawModelId}
+                          className="rounded-full bg-ink-soft border border-line px-1.5 py-0.5 font-mono text-text-muted max-w-[160px] truncate"
+                        >
+                          {modelShort}
+                        </span>
+                      )}
+                      {bpm !== null && (
+                        <span className="rounded-full bg-ink-soft border border-line px-1.5 py-0.5 font-mono text-text-muted whitespace-nowrap">
+                          {bpm} BPM
+                        </span>
+                      )}
+                      {versionCount > 1 && (
+                        <span className="rounded-full bg-ink-soft border border-line px-1.5 py-0.5 font-mono text-text-muted whitespace-nowrap">
+                          v{versionCount}
                         </span>
                       )}
                       {tags.map((t) => (

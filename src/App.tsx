@@ -520,6 +520,7 @@ export default function App() {
           result,
           evalSummary,
           versions: [initialVersion],
+          ...(result.draftingModel ? { draftingModel: result.draftingModel } : {}),
           pinned: false,
           tags: params.mode === 'rescue' ? ['rescue'] : [],
         }
@@ -829,6 +830,12 @@ export default function App() {
       evalSummary: promptEval.evaluateResult(nextResult),
       reviewHistory: nextReviewHistory,
       versions: nextVersions,
+      ...(change.source === 'initial' || change.source === 'rescue'
+        ? {
+            draftingModel:
+              change.proposedResult.draftingModel ?? activeSession.draftingModel,
+          }
+        : {}),
     }
     setActiveSession(updated)
     setPendingChange(null)

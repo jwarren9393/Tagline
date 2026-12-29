@@ -206,6 +206,8 @@ export interface GenerationResult {
   stylePrompt: string
   excludeStyles: string
   notes?: string
+  /** Optional primary drafting model ID used when generating/rescuing this result. */
+  draftingModel?: string
   passArtifacts?: Record<string, string>
   lockedLines?: LockedLine[]
   sunoFeedback?: string
@@ -247,6 +249,8 @@ export interface GenerationSession {
   /** Archived prior AI Reviews (newest first, capped at 10). */
   reviewHistory?: LlmJudgeSummary[]
   versions?: SongVersion[]
+  /** Optional primary drafting model ID used when generating/rescuing this session. */
+  draftingModel?: string
   pinned?: boolean
   tags?: string[]
   takes?: SessionTake[]
