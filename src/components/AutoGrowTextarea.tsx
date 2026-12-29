@@ -1,4 +1,4 @@
-import { useEffect, useRef, type TextareaHTMLAttributes } from 'react'
+import { forwardRef, type TextareaHTMLAttributes } from 'react'
 
 export interface AutoGrowTextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
   value: string
@@ -6,40 +6,45 @@ export interface AutoGrowTextareaProps extends TextareaHTMLAttributes<HTMLTextAr
 }
 
 /**
- * Multiline textarea that grows vertically with content so outer scroll
- * containers receive touch drags cleanly on mobile without nested scrolling.
+ * Multiline textarea that grows vertically with content using a zero-collapse
+ * CSS grid mirror (never resets `style.height = 'auto'`), so mobile browsers
+ * do not suffer scroll-clamping or scroll-anchoring jumps on every keystroke.
  */
-export function AutoGrowTextarea({
-  value,
-  minRows = 3,
-  className = '',
-  onInput,
-  style,
-  ...rest
-}: AutoGrowTextareaProps) {
-  const ref = useRef<HTMLTextAreaElement | null>(null)
+export const AutoGrowTextarea = forwardRef<HTMLTextAreaElement, AutoGrowTextareaProps>(
+  function AutoGrowTextarea(
+    {
+      value,
+      minRows = 3,
+      rows,
+      className = '',
+      style,
+      placeholder,
+      ...rest
+    },
+    ref,
+  ) {
+    const effectiveRows = rows ?? minRows
+    const mirrorContent = value.length > 0 ? `${value}\u200b` : `${placeholder || ' '}`
 
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    el.style.height = 'auto'
-    el.style.height = `${el.scrollHeight}px`
-  }, [value])
-
-  return (
-    <textarea
-      {...rest}
-      ref={ref}
-      rows={minRows}
-      value={value}
-      onInput={(e) => {
-        const el = e.currentTarget
-        el.style.height = 'auto'
-        el.style.height = `${el.scrollHeight}px`
-        onInput?.(e)
-      }}
-      style={{ overflow: 'hidden', resize: 'none', ...style }}
-      className={`studio-input ${className}`}
-    />
-  )
-}
+    return (
+      <div className="grid w-full min-w-0" style={{ overflowAnchor: 'none' }}>
+        <div
+          aria-hidden="true"
+          className={`studio-input ${className} col-start-1 row-start-1 min-w-0 invisible pointer-events-none select-none whitespace-pre-wrap break-words overflow-hidden`}
+          style={style}
+        >
+          {mirrorContent}
+        </div>
+        <textarea
+          {...rest}
+          ref={ref}
+          rows={effectiveRows}
+          value={value}
+          placeholder={placeholder}
+          style={{ overflowAnchor: 'none', ...style }}
+          className={`studio-input overflow-hidden resize-none ${className} col-start-1 row-start-1 w-full h-full min-w-0`}
+        />
+      </div>
+    )
+  },
+)
