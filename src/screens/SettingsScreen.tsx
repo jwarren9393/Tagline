@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   ChevronRight,
   Cpu,
-  Dna,
   Download,
   HardDrive,
   Smartphone,
@@ -188,26 +187,7 @@ export function SettingsScreen() {
             <ChevronRight className="h-4 w-4 text-text-muted group-hover:text-amber shrink-0" />
           </Link>
 
-          {/* 2. Inspiration DNA info card */}
-          <section className="rounded-xl border border-line bg-ink-elevated p-4 flex items-start justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <div className="rounded-lg bg-mint/15 p-2 text-mint shrink-0">
-                <Dna className="h-4 w-4" />
-              </div>
-              <div>
-                <h2 className="text-sm font-semibold text-text">Inspiration DNA</h2>
-                <p className="text-xs text-text-muted mt-0.5 leading-relaxed">
-                  Analyze reference artists &amp; tracks inline from the New Song tab using
-                  MusicBrainz, Deezer BPM/gain, and optional Genius metadata.
-                </p>
-              </div>
-            </div>
-            <span className="shrink-0 rounded-full border border-mint/40 bg-mint/10 px-2.5 py-0.5 text-[11px] font-medium text-mint">
-              On intake
-            </span>
-          </section>
-
-          {/* 3. Universal backup card */}
+          {/* 2. Universal backup card */}
           <section className="rounded-xl border border-line bg-ink-elevated p-4 space-y-3">
             <div>
               <h2 className="text-sm font-semibold text-text">Universal backup</h2>
@@ -244,7 +224,7 @@ export function SettingsScreen() {
             </div>
           </section>
 
-          {/* 4. App & storage card */}
+          {/* 3. App & storage card */}
           <section className="rounded-xl border border-line bg-ink-elevated p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">

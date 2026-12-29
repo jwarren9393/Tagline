@@ -13,7 +13,10 @@ import {
   normalizeJudgeItems,
 } from '@/services/llmJudge'
 import { FieldWandService } from '@/services/fieldWand'
+import { NewSongIntake } from '@/components/IntakeForms'
 import { HistoryScreen } from '@/screens/HistoryScreen'
+import type { InspirationDna, SongIdea } from '@/types/tagline'
+import { useState } from 'react'
 import { db, getApiKey, getSettings, upsertSession } from '@/db/taglineDb'
 import {
   kGoodLyricsFixture as kGoodLyrics,
@@ -1125,5 +1128,220 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     const searchInput = screen.getByLabelText('Search history')
     expect(searchInput).toHaveAttribute('placeholder', 'Search prompts, lyrics, tags...')
     expect(searchInput).toHaveClass('pl-10')
+  })
+
+  it('toggles collapsible sections open/closed on Session, Rescue, and New tabs (open by default)', async () => {
+    const user = userEvent.setup()
+    await upsertSession({
+      id: 'collapse-sess-1',
+      createdAt: '2026-12-28T00:00:00.000Z',
+      updatedAt: '2026-12-28T00:00:00.000Z',
+      idea: { rawIdea: 'Test collapse', mode: 'generate' },
+      result: {
+        title: 'Collapsible Track',
+        lyrics: kGoodLyrics,
+        stylePrompt: kGoodStyle,
+        excludeStyles: kGoodExclude,
+      },
+      tags: [],
+    })
+
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    )
+
+    // New tab: Inspiration DNA starts expanded and collapses cleanly
+    const dnaToggle = screen.getByRole('button', { name: 'Toggle Inspiration DNA section' })
+    expect(dnaToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByLabelText('Artist / group')).toBeInTheDocument()
+    await user.click(dnaToggle)
+    expect(dnaToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByLabelText('Artist / group')).not.toBeInTheDocument()
+    await user.click(dnaToggle)
+    expect(dnaToggle).toHaveAttribute('aria-expanded', 'true')
+
+    // Rescue tab: Rescue controls & Original lyrics start expanded and toggle cleanly
+    await user.click(screen.getByRole('button', { name: 'Rescue' }))
+    const controlsToggle = screen.getByRole('button', { name: 'Toggle Rescue controls section' })
+    const origLyricsToggle = screen.getByRole('button', { name: 'Toggle Original lyrics section' })
+    expect(controlsToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(origLyricsToggle).toHaveAttribute('aria-expanded', 'true')
+
+    await user.click(controlsToggle)
+    expect(controlsToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('button', { name: 'Light polish' })).not.toBeInTheDocument()
+    await user.click(controlsToggle)
+    expect(controlsToggle).toHaveAttribute('aria-expanded', 'true')
+
+    await user.click(origLyricsToggle)
+    expect(origLyricsToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('textbox', { name: /Original lyrics/i })).not.toBeInTheDocument()
+    // Header wand stays accessible when collapsed
+    expect(screen.getByRole('button', { name: 'AI wand for Original lyrics' })).toBeInTheDocument()
+    await user.click(origLyricsToggle)
+    expect(origLyricsToggle).toHaveAttribute('aria-expanded', 'true')
+
+    // Session tab: Lyrics, Style Prompt, Exclude Styles start expanded and toggle cleanly
+    await user.click(screen.getByRole('link', { name: /history/i }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Collapsible Track' })).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole('button', { name: 'Collapsible Track' }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Toggle Lyrics section' })).toHaveAttribute('aria-expanded', 'true')
+    })
+    const lyricsToggle = screen.getByRole('button', { name: 'Toggle Lyrics section' })
+    const styleToggle = screen.getByRole('button', { name: 'Toggle Style Prompt section' })
+    const excludeToggle = screen.getByRole('button', { name: 'Toggle Exclude Styles section' })
+    expect(styleToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(excludeToggle).toHaveAttribute('aria-expanded', 'true')
+
+    await user.click(lyricsToggle)
+    expect(lyricsToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByLabelText('Lyrics')).not.toBeInTheDocument()
+    // Wand, Copy, and char gauge remain accessible in header while collapsed
+    expect(screen.getByRole('button', { name: 'AI wand for Lyrics' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Copy Lyrics' })).toBeInTheDocument()
+    expect(screen.getByText(/\d+\s*\/\s*5000/)).toBeInTheDocument()
+
+    await user.click(styleToggle)
+    expect(styleToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByLabelText('Style Prompt')).not.toBeInTheDocument()
+
+    await user.click(excludeToggle)
+    expect(excludeToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByLabelText('Exclude Styles')).not.toBeInTheDocument()
+  })
+
+  it('orders Genre/Mood/Target BPM above Inspiration DNA and wires compact top-right Generate icon button', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+
+    function ControlledNew() {
+      const [idea, setIdea] = useState<SongIdea>({
+        rawIdea: '',
+        mode: 'generate',
+        titleHint: '',
+        referenceVibes: '',
+        constraints: '',
+        moods: [],
+        targetBpm: null,
+        inspiration: null,
+      })
+      return (
+        <NewSongIntake
+          idea={idea}
+          onChange={setIdea}
+          onSubmit={onSubmit}
+          running={false}
+        />
+      )
+    }
+
+    render(<ControlledNew />)
+
+    const genBtn = screen.getByRole('button', { name: 'Generate Suno-ready output' })
+    expect(genBtn).toHaveAttribute('title', 'Generate Suno-ready output')
+    expect(genBtn).toBeDisabled()
+    expect(genBtn).toHaveClass('h-11', 'w-11', 'rounded-xl')
+
+    // Confirm Genre template, Mood, and Target BPM appear BEFORE Inspiration DNA in DOM order
+    const genreLabel = screen.getByLabelText('Genre template')
+    const moodBtn = screen.getByRole('button', { name: 'Mood selector' })
+    const bpmInput = screen.getByLabelText('Target BPM (optional)')
+    const dnaToggle = screen.getByRole('button', { name: 'Toggle Inspiration DNA section' })
+
+    expect(genreLabel.compareDocumentPosition(dnaToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(moodBtn.compareDocumentPosition(dnaToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(bpmInput.compareDocumentPosition(dnaToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    await user.type(screen.getByLabelText('Song idea'), 'Late night ferry ride')
+    expect(genBtn).toBeEnabled()
+    await user.click(genBtn)
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows Inspiration DNA preview card, supports Use BPM and Clear DNA, and uses plain-English subtitle', async () => {
+    const user = userEvent.setup()
+    const extracted: InspirationDna = {
+      artist: 'Phoebe Bridgers',
+      songTitle: 'Motion Sickness',
+      pastedExcerpt: 'Short conversational line for pacing',
+      summary: 'Dry, intimate indie rock with conversational phrasing.',
+      lyricCraft: ['Short conversational lines with sudden emotional pivots'],
+      musicBrainzTags: ['indie rock', 'folk', 'singer-songwriter'],
+      sources: ['musicbrainz', 'deezer', 'user_paste'],
+      audioProfile: {
+        bpm: 107.2,
+        durationSeconds: 225,
+        source: 'deezer',
+      },
+    }
+    const onExtractDna = vi.fn(async () => extracted)
+
+    function ControlledDna() {
+      const [idea, setIdea] = useState<SongIdea>({
+        rawIdea: '',
+        mode: 'generate',
+        targetBpm: null,
+        inspiration: null,
+      })
+      return (
+        <NewSongIntake
+          idea={idea}
+          onChange={setIdea}
+          onSubmit={() => {}}
+          onExtractDna={onExtractDna}
+          running={false}
+        />
+      )
+    }
+
+    render(<ControlledDna />)
+
+    expect(
+      screen.getByText('Match the tempo, mood, and phrasing of a reference song—without copying its lyrics.'),
+    ).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('Artist / group'), 'Phoebe Bridgers')
+    await user.type(screen.getByLabelText('Song title'), 'Motion Sickness')
+    await user.click(screen.getByRole('button', { name: 'Extract DNA' }))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('dna-preview-card')).toBeInTheDocument()
+    })
+    expect(screen.getByText('107 BPM · 3:45 · indie rock, folk, singer-songwriter')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Short conversational lines with sudden emotional pivots/i),
+    ).toBeInTheDocument()
+
+    // One-tap Use BPM populates Target BPM input
+    const bpmInput = screen.getByLabelText('Target BPM (optional)')
+    expect(bpmInput).toHaveValue(null)
+    await user.click(screen.getByRole('button', { name: 'Use BPM' }))
+    expect(bpmInput).toHaveValue(107)
+
+    // Clear DNA removes the preview card
+    await user.click(screen.getByRole('button', { name: 'Clear DNA' }))
+    expect(screen.queryByTestId('dna-preview-card')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Artist / group')).toHaveValue('')
+  })
+
+  it('removes the static Inspiration DNA info card from SettingsScreen', () => {
+    render(
+      <MemoryRouter initialEntries={['/settings']}>
+        <App />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /API & models/i })).toBeInTheDocument()
+    expect(screen.getByText('Universal backup')).toBeInTheDocument()
+    expect(screen.getByText('App & storage')).toBeInTheDocument()
+    expect(screen.queryByText('Inspiration DNA')).not.toBeInTheDocument()
+    expect(screen.queryByText('On intake')).not.toBeInTheDocument()
   })
 })

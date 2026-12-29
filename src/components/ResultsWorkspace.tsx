@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react'
 import { AutoGrowTextarea } from '@/components/AutoGrowTextarea'
+import { CollapsibleSection } from '@/components/CollapsibleSection'
 import { EvalPanel, type ReviewApplySelection } from '@/components/EvalPanel'
 import {
   FieldWandSheet,
@@ -606,12 +607,12 @@ export function ResultsWorkspace({
       </section>
 
       {/* Single clean scrollable workspace: Lyrics -> Style -> Exclude -> AI Review */}
-      <section className="rounded-xl border border-line bg-ink-elevated p-4 space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <label htmlFor="result-lyrics" className="text-sm font-semibold text-text">
-            Lyrics
-          </label>
-          <div className="flex items-center gap-1.5">
+      <CollapsibleSection
+        title={<span className="text-sm font-semibold text-text">Lyrics</span>}
+        toggleLabel="Toggle Lyrics section"
+        actions={
+          <>
+            <GaugePill gauge={lyricsGauge} />
             <WandButton
               label="Lyrics"
               disabled={Boolean(busyAction)}
@@ -619,33 +620,33 @@ export function ResultsWorkspace({
             />
             <button
               type="button"
+              aria-label="Copy Lyrics"
               onClick={() => copyField('Lyrics', result.lyrics)}
-              className="studio-btn-outline text-xs py-1 px-2.5"
+              className="studio-btn-outline text-xs py-1 px-2"
             >
               <Copy className="h-3.5 w-3.5" />
-              Copy
+              <span className="hidden sm:inline">Copy</span>
             </button>
-          </div>
-        </div>
+          </>
+        }
+      >
         <AutoGrowTextarea
           id="result-lyrics"
+          aria-label="Lyrics"
           minRows={10}
           value={result.lyrics}
           onChange={(e) => onUpdateResult({ ...result, lyrics: e.target.value })}
           placeholder="[Verse 1]&#10;Write or paste your lyrics here…"
           className="font-mono text-xs leading-relaxed"
         />
-        <div className="pt-0.5">
-          <GaugePill gauge={lyricsGauge} />
-        </div>
-      </section>
+      </CollapsibleSection>
 
-      <section className="rounded-xl border border-line bg-ink-elevated p-4 space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <label htmlFor="result-style" className="text-sm font-semibold text-text">
-            Style Prompt
-          </label>
-          <div className="flex items-center gap-1.5">
+      <CollapsibleSection
+        title={<span className="text-sm font-semibold text-text">Style Prompt</span>}
+        toggleLabel="Toggle Style Prompt section"
+        actions={
+          <>
+            <GaugePill gauge={styleGauge} />
             <WandButton
               label="Style Prompt"
               disabled={Boolean(busyAction)}
@@ -653,32 +654,32 @@ export function ResultsWorkspace({
             />
             <button
               type="button"
+              aria-label="Copy Style Prompt"
               onClick={() => copyField('Style', result.stylePrompt)}
-              className="studio-btn-outline text-xs py-1 px-2.5"
+              className="studio-btn-outline text-xs py-1 px-2"
             >
               <Copy className="h-3.5 w-3.5" />
-              Copy
+              <span className="hidden sm:inline">Copy</span>
             </button>
-          </div>
-        </div>
+          </>
+        }
+      >
         <AutoGrowTextarea
           id="result-style"
+          aria-label="Style Prompt"
           minRows={3}
           value={result.stylePrompt}
           onChange={(e) => onUpdateResult({ ...result, stylePrompt: e.target.value })}
           placeholder="e.g., indie rock, dry drums, close-mic baritone, 96 BPM"
         />
-        <div className="pt-0.5">
-          <GaugePill gauge={styleGauge} />
-        </div>
-      </section>
+      </CollapsibleSection>
 
-      <section className="rounded-xl border border-line bg-ink-elevated p-4 space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <label htmlFor="result-exclude" className="text-sm font-semibold text-text">
-            Exclude Styles
-          </label>
-          <div className="flex items-center gap-1.5">
+      <CollapsibleSection
+        title={<span className="text-sm font-semibold text-text">Exclude Styles</span>}
+        toggleLabel="Toggle Exclude Styles section"
+        actions={
+          <>
+            <GaugePill gauge={excludeGauge} />
             <WandButton
               label="Exclude Styles"
               disabled={Boolean(busyAction)}
@@ -686,25 +687,25 @@ export function ResultsWorkspace({
             />
             <button
               type="button"
+              aria-label="Copy Exclude Styles"
               onClick={() => copyField('Exclude Styles', result.excludeStyles)}
-              className="studio-btn-outline text-xs py-1 px-2.5"
+              className="studio-btn-outline text-xs py-1 px-2"
             >
               <Copy className="h-3.5 w-3.5" />
-              Copy
+              <span className="hidden sm:inline">Copy</span>
             </button>
-          </div>
-        </div>
+          </>
+        }
+      >
         <AutoGrowTextarea
           id="result-exclude"
+          aria-label="Exclude Styles"
           minRows={2}
           value={result.excludeStyles}
           onChange={(e) => onUpdateResult({ ...result, excludeStyles: e.target.value })}
           placeholder="e.g., metal, autotune, glossy pop"
         />
-        <div className="pt-0.5">
-          <GaugePill gauge={excludeGauge} />
-        </div>
-      </section>
+      </CollapsibleSection>
 
       <EvalPanel
         llmJudge={result.llmJudge}

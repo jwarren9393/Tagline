@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react'
 import { AutoGrowTextarea } from '@/components/AutoGrowTextarea'
+import { CollapsibleSection } from '@/components/CollapsibleSection'
 import {
   FieldWandSheet,
   WandButton,
@@ -23,6 +24,11 @@ import {
 import { VibeVaultSheet } from '@/components/VibeVaultSheet'
 import { genreById, genresOrdered, moodsOrdered } from '@/data/genreTemplates'
 import { getSettings, saveSettings } from '@/db/taglineDb'
+import {
+  formatDnaPreviewLine,
+  getDetectedDnaBpm,
+  getDnaPhrasingNote,
+} from '@/services/inspirationDnaService'
 import { RESCUE_MODE_PRESETS, matchRescuePreset } from '@/services/lyricPipeline'
 import type { InspirationDna, LyricRescueInput, SongIdea, VibeProfile } from '@/types/tagline'
 
@@ -32,13 +38,6 @@ const RESCUE_INTENT_STARTERS = [
   'Suno rushed Verse 2',
   'Strip AI phrasing',
 ] as const
-
-function formatDurationMmSs(seconds: number): string {
-  const total = Math.max(0, Math.round(seconds))
-  const m = Math.floor(total / 60)
-  const s = total % 60
-  return `${m}:${String(s).padStart(2, '0')}`
-}
 
 interface AmberSwitchRowProps {
   id: string
@@ -138,6 +137,16 @@ export function NewSongIntake({
   const dnaArtist = dna?.artist ?? ''
   const dnaSong = dna?.songTitle ?? ''
   const dnaExcerpt = dna?.pastedExcerpt ?? ''
+  const detectedDnaBpm = getDetectedDnaBpm(dna)
+  const dnaPreviewLine = formatDnaPreviewLine(dna)
+  const dnaPhrasingNote = getDnaPhrasingNote(dna)
+  const hasDnaPreview = Boolean(
+    dna?.summary ||
+      dnaPreviewLine ||
+      dnaPhrasingNote ||
+      dna?.audioProfile ||
+      (dna?.musicBrainzTags?.length ?? 0) > 0,
+  )
   const canAnalyzeDna =
     Boolean(onExtractDna) &&
     !dnaBusy &&
@@ -236,13 +245,29 @@ export function NewSongIntake({
 
   return (
     <div className="space-y-4">
-      <div className="pt-1 pb-1">
-        <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-amber leading-tight">
-          Tagline
-        </h1>
-        <p className="text-sm text-text-muted mt-1 leading-relaxed">
-          Turn a rough song idea into Suno-ready lyrics and a front-loaded style prompt.
-        </p>
+      <div className="flex items-start justify-between gap-3 pt-1 pb-1">
+        <div className="min-w-0">
+          <h1 className="font-display text-3xl sm:text-4xl font-semibold tracking-tight text-amber leading-tight">
+            Tagline
+          </h1>
+          <p className="text-sm text-text-muted mt-1 leading-relaxed">
+            Turn a rough song idea into Suno-ready lyrics and a front-loaded style prompt.
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={running || idea.rawIdea.trim().length === 0}
+          onClick={onSubmit}
+          aria-label="Generate Suno-ready output"
+          title="Generate Suno-ready output"
+          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber text-ink transition-opacity hover:opacity-90 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer mt-0.5"
+        >
+          {running ? (
+            <Loader2 className="h-5 w-5 animate-spin" />
+          ) : (
+            <Sparkles className="h-5 w-5" />
+          )}
+        </button>
       </div>
 
       <div className="space-y-1.5">
@@ -340,169 +365,24 @@ export function NewSongIntake({
         />
       </div>
 
-      {/* Inline Inspiration DNA */}
-      <section className="rounded-xl border border-line bg-ink-elevated p-3.5 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Dna className="h-4 w-4 text-mint" />
-            <h2 className="text-sm font-semibold text-text">Inspiration DNA</h2>
-            {dna?.summary && (
-              <span className="rounded-full border border-mint/40 bg-mint/10 px-2 py-0.5 text-[10px] font-mono text-mint">
-                Ready
-              </span>
-            )}
-          </div>
-          {dna && (
-            <button
-              type="button"
-              onClick={() => {
-                setDnaError(null)
-                onChange({ ...idea, inspiration: null })
-              }}
-              className="inline-flex items-center gap-1 text-[11px] text-text-muted hover:text-text cursor-pointer"
-            >
-              <X className="h-3 w-3" />
-              Clear DNA
-            </button>
-          )}
-        </div>
-
-        <p className="text-[11px] text-text-muted leading-relaxed">
-          Extracts abstract sonic and craft patterns from MusicBrainz, Deezer BPM/gain, and
-          optional Genius metadata. Lyrics excerpts are ephemeral analysis only and never saved.
-        </p>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <div className="space-y-1">
-            <label htmlFor="new-insp-artist" className="block text-[11px] font-medium text-text-muted">
-              Artist / group
-            </label>
-            <input
-              id="new-insp-artist"
-              value={dnaArtist}
-              onChange={(e) => updateInspirationField({ artist: e.target.value })}
-              placeholder="e.g., Phoebe Bridgers"
-              className="studio-input text-xs"
-            />
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="new-insp-song" className="block text-[11px] font-medium text-text-muted">
-              Song title
-            </label>
-            <input
-              id="new-insp-song"
-              value={dnaSong}
-              onChange={(e) => updateInspirationField({ songTitle: e.target.value })}
-              placeholder="e.g., Motion Sickness"
-              className="studio-input text-xs"
-            />
-          </div>
-        </div>
-
-        <div className="space-y-1">
-          <label htmlFor="new-insp-excerpt" className="block text-[11px] font-medium text-text-muted">
-            Lyrics excerpt you own/paste
-          </label>
-          <AutoGrowTextarea
-            id="new-insp-excerpt"
-            minRows={2}
-            value={dnaExcerpt}
-            onChange={(e) => updateInspirationField({ pastedExcerpt: e.target.value })}
-            placeholder="Optional short excerpt to study phrasing and rhythm (never reused)."
-            className="text-xs"
-          />
-        </div>
-
-        {onExtractDna && (
-          <button
-            type="button"
-            disabled={!canAnalyzeDna}
-            onClick={() => void handleAnalyzeDna()}
-            className="studio-btn-outline text-xs py-1.5 px-3"
-          >
-            {dnaBusy ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-mint" />
-            ) : (
-              <Dna className="h-3.5 w-3.5 text-mint" />
-            )}
-            Extract DNA
-          </button>
-        )}
-
-        {dnaError && (
-          <p role="alert" className="text-[11px] text-danger">
-            {dnaError}
-          </p>
-        )}
-
-        {(dna?.summary || dna?.audioProfile || (dna?.musicBrainzTags?.length ?? 0) > 0) && (
-          <div className="rounded-lg border border-line bg-ink-soft p-2.5 space-y-2 text-xs">
-            {dna?.summary && <p className="text-text leading-relaxed">{dna.summary}</p>}
-            <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
-              {typeof dna?.audioProfile?.bpm === 'number' && dna.audioProfile.bpm > 0 && (
-                <span className="rounded border border-amber/40 bg-amber/10 px-1.5 py-0.5 text-amber">
-                  {Math.round(dna.audioProfile.bpm)} BPM
-                </span>
-              )}
-              {typeof dna?.audioProfile?.durationSeconds === 'number' &&
-                dna.audioProfile.durationSeconds > 0 && (
-                  <span className="rounded border border-line bg-ink-elevated px-1.5 py-0.5 text-text-muted">
-                    {formatDurationMmSs(dna.audioProfile.durationSeconds)}
-                  </span>
-                )}
-              {typeof dna?.audioProfile?.gain === 'number' && (
-                <span className="rounded border border-line bg-ink-elevated px-1.5 py-0.5 text-text-muted">
-                  {dna.audioProfile.gain.toFixed(1)} dB
-                </span>
-              )}
-              {(dna?.sources ?? []).map((src) => (
-                <span
-                  key={src}
-                  className="rounded border border-mint/30 bg-mint/10 px-1.5 py-0.5 text-mint"
-                >
-                  {src}
-                </span>
-              ))}
-            </div>
-            {dna?.musicBrainzTags && dna.musicBrainzTags.length > 0 && (
-              <p className="text-[11px] text-text-muted">
-                Tags: {dna.musicBrainzTags.join(', ')}
-              </p>
-            )}
-          </div>
-        )}
-      </section>
-
-      {/* Primary CTA + Vibe Vault / Clear row */}
-      <div className="space-y-2">
+      {/* Compact Vibe Vault / Clear row */}
+      <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
-          disabled={running || idea.rawIdea.trim().length === 0}
-          onClick={onSubmit}
-          className="studio-btn-primary w-full py-3"
+          onClick={() => setVibeVaultOpen(true)}
+          className="studio-btn-outline text-xs py-2"
         >
-          {running ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-          Generate Suno-ready output
+          <Bookmark className="h-3.5 w-3.5 text-amber" />
+          Vibe Vault
         </button>
-
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => setVibeVaultOpen(true)}
-            className="studio-btn-outline text-xs py-2"
-          >
-            <Bookmark className="h-3.5 w-3.5 text-amber" />
-            Vibe Vault
-          </button>
-          <button
-            type="button"
-            onClick={handleClear}
-            className="studio-btn-outline text-xs py-2"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            Clear
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={handleClear}
+          className="studio-btn-outline text-xs py-2"
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+          Clear
+        </button>
       </div>
 
       {/* Genre template + Multi-select Mood picker + Target BPM */}
@@ -653,6 +533,154 @@ export function NewSongIntake({
           />
         </div>
       </div>
+
+      {/* Collapsible Inspiration DNA (last section at bottom of New tab) */}
+      <CollapsibleSection
+        icon={<Dna className="h-4 w-4 text-mint" />}
+        title={<span className="text-sm font-semibold text-text">Inspiration DNA</span>}
+        badge={
+          dna?.summary ? (
+            <span className="rounded-full border border-mint/40 bg-mint/10 px-2 py-0.5 text-[10px] font-mono text-mint">
+              Ready
+            </span>
+          ) : undefined
+        }
+        toggleLabel="Toggle Inspiration DNA section"
+        contentClassName="mt-3 space-y-3"
+      >
+        <p className="text-[11px] text-text-muted leading-relaxed">
+          Match the tempo, mood, and phrasing of a reference song—without copying its lyrics.
+        </p>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="space-y-1">
+            <label htmlFor="new-insp-artist" className="block text-[11px] font-medium text-text-muted">
+              Artist / group
+            </label>
+            <input
+              id="new-insp-artist"
+              value={dnaArtist}
+              onChange={(e) => updateInspirationField({ artist: e.target.value })}
+              placeholder="e.g., Phoebe Bridgers"
+              className="studio-input text-xs"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="new-insp-song" className="block text-[11px] font-medium text-text-muted">
+              Song title
+            </label>
+            <input
+              id="new-insp-song"
+              value={dnaSong}
+              onChange={(e) => updateInspirationField({ songTitle: e.target.value })}
+              placeholder="e.g., Motion Sickness"
+              className="studio-input text-xs"
+            />
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <label htmlFor="new-insp-excerpt" className="block text-[11px] font-medium text-text-muted">
+            Lyrics excerpt you own/paste
+          </label>
+          <AutoGrowTextarea
+            id="new-insp-excerpt"
+            minRows={2}
+            value={dnaExcerpt}
+            onChange={(e) => updateInspirationField({ pastedExcerpt: e.target.value })}
+            placeholder="Optional short excerpt to study phrasing and rhythm (never reused)."
+            className="text-xs"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {onExtractDna && (
+            <button
+              type="button"
+              disabled={!canAnalyzeDna}
+              onClick={() => void handleAnalyzeDna()}
+              className="studio-btn-outline text-xs py-1.5 px-3"
+            >
+              {dnaBusy ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-mint" />
+              ) : (
+                <Dna className="h-3.5 w-3.5 text-mint" />
+              )}
+              Extract DNA
+            </button>
+          )}
+          {dna && !hasDnaPreview && (
+            <button
+              type="button"
+              onClick={() => {
+                setDnaError(null)
+                onChange({ ...idea, inspiration: null })
+              }}
+              className="inline-flex items-center gap-1 text-[11px] text-text-muted hover:text-text cursor-pointer"
+            >
+              <X className="h-3 w-3" />
+              Clear DNA
+            </button>
+          )}
+        </div>
+
+        {dnaError && (
+          <p role="alert" className="text-[11px] text-danger">
+            {dnaError}
+          </p>
+        )}
+
+        {hasDnaPreview && (
+          <div
+            data-testid="dna-preview-card"
+            className="rounded-lg border border-mint/30 bg-ink-soft p-3 space-y-2 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                {dnaPreviewLine ? (
+                  <p className="font-mono text-[11px] font-medium text-mint">
+                    {dnaPreviewLine}
+                  </p>
+                ) : (
+                  <p className="font-medium text-text">DNA extracted</p>
+                )}
+                {dnaPhrasingNote && (
+                  <p className="text-[11px] text-text-muted mt-0.5 truncate">
+                    Phrasing: {dnaPhrasingNote}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {detectedDnaBpm !== null && (
+                  <button
+                    type="button"
+                    onClick={() => onChange({ ...idea, targetBpm: detectedDnaBpm })}
+                    className="rounded-full border border-amber/60 bg-amber/15 px-2.5 py-1 text-[11px] font-medium text-amber hover:bg-amber/25 transition-colors cursor-pointer"
+                  >
+                    Use BPM
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDnaError(null)
+                    onChange({ ...idea, inspiration: null })
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border border-line bg-ink-elevated px-2.5 py-1 text-[11px] text-text-muted hover:text-text cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                  Clear DNA
+                </button>
+              </div>
+            </div>
+
+            {dna?.summary && (
+              <p className="text-[11px] text-text leading-relaxed">{dna.summary}</p>
+            )}
+          </div>
+        )}
+      </CollapsibleSection>
 
       <VibeVaultSheet
         open={vibeVaultOpen}
@@ -816,10 +844,15 @@ export function RescueIntake({
       </div>
 
       {/* Rescue controls with mode preset pills + amber toggle switches */}
-      <section className="rounded-xl border border-line bg-ink-elevated px-4 py-3 space-y-2">
-        <div className="text-xs font-semibold text-text-muted uppercase tracking-wider">
-          Rescue controls
-        </div>
+      <CollapsibleSection
+        title={
+          <span className="text-xs font-semibold text-text-muted uppercase tracking-wider">
+            Rescue controls
+          </span>
+        }
+        toggleLabel="Toggle Rescue controls section"
+        contentClassName="mt-2.5 space-y-2"
+      >
         <div
           role="group"
           aria-label="Rescue mode presets"
@@ -889,7 +922,7 @@ export function RescueIntake({
             onToggle={(v) => updateRescue({ remasterStyle: v })}
           />
         </div>
-      </section>
+      </CollapsibleSection>
 
       <div className="space-y-1.5">
         <label htmlFor="rescue-original-idea" className="block text-xs font-medium text-text">
@@ -929,12 +962,11 @@ export function RescueIntake({
         </div>
       </div>
 
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between gap-2">
-          <label htmlFor="rescue-lyrics" className="text-xs font-medium text-text">
-            Original lyrics
-          </label>
-          <div className="flex items-center gap-2">
+      <CollapsibleSection
+        title={<span className="text-xs font-medium text-text">Original lyrics</span>}
+        toggleLabel="Toggle Original lyrics section"
+        actions={
+          <>
             <span className={`text-[11px] font-mono ${canSubmit ? 'text-mint' : 'text-text-muted'}`}>
               {lyricsLen}/40+ chars
             </span>
@@ -957,17 +989,19 @@ export function RescueIntake({
                 })
               }
             />
-          </div>
-        </div>
+          </>
+        }
+      >
         <AutoGrowTextarea
           id="rescue-lyrics"
+          aria-label="Original lyrics"
           minRows={7}
           value={rescue.lyrics}
           onChange={(e) => updateRescue({ lyrics: e.target.value })}
           placeholder="[Verse 1]&#10;Paste your existing Suno lyrics here…"
           className="font-mono text-xs"
         />
-      </div>
+      </CollapsibleSection>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="space-y-1.5">

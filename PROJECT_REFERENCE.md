@@ -4,7 +4,7 @@
 >
 > **Agent guide:** [`AGENTS.md`](AGENTS.md) · **User guide:** [`README.md`](README.md)
 >
-> **Last updated:** 2026-12-28 · **Phase:** Split Rescue Intent Fields Pass · **Tests:** 120
+> **Last updated:** 2026-12-29 · **Phase:** Collapsible Sections, `New` Tab Layout & Inspiration DNA Polish · **Tests:** 124
 
 ---
 
@@ -42,7 +42,7 @@ Tagline/
 │   └── index.test.ts           # Worker unit tests (11 tests)
 └── src/
     ├── main.tsx · App.tsx · index.css # Install capture, single-shell nav, keyboard shortcuts, ErrorBoundary, global ReviewChangesSheet & PWA polish
-    ├── App.test.tsx            # Studio shell, Settings Hub, Vibe Vault, Write->Rescue & Open in Session handoff, single-screen Session, ReviewChangesSheet, AI Review->Apply, Versions popover, Blank Session & Direct Suno Paste, Flow check, draft delete confirm & badges, Rescue presets/chips, placeholders & History search padding tests (22 tests)
+    ├── App.test.tsx            # Studio shell, Settings Hub, Vibe Vault, Write->Rescue & Open in Session handoff, single-screen Session, ReviewChangesSheet, AI Review->Apply, Versions popover, Blank Session & Direct Suno Paste, Flow check, draft delete confirm & badges, Rescue presets/chips, placeholders, History search padding, collapsible sections, New tab reorder & top-right Generate icon, DNA preview/Use BPM & Settings DNA removal tests (26 tests)
     ├── themeContrast.test.ts   # WCAG AA (>= 4.5:1) contrast checks for src/index.css tokens (10 tests)
     ├── test/setup.ts           # fake-indexeddb + @testing-library/jest-dom
     ├── types/
@@ -93,6 +93,7 @@ Tagline/
     │   └── nanogptCatalogService.test.ts
     ├── components/
     │   ├── AutoGrowTextarea.tsx     # Auto-growing multiline textarea (no nested mobile scroll traps)
+    │   ├── CollapsibleSection.tsx   # Lightweight accessible collapsible wrapper (open by default, chevron + aria-expanded, persistent header actions)
     │   ├── BrowseModelsSheet.tsx    # Searchable, filterable model picker with favorites & runtime stats
     │   ├── CreditsSheet.tsx         # USD/NANO balances & subscription usage bars
     │   ├── ErrorBoundary.tsx        # App-level and route/tab-level error boundaries with Try again / Reload
@@ -171,3 +172,4 @@ Tagline/
 - **Wand UX, Session Cleanup & Rhyme Helper Fix Pass ✅ Complete:** Made the `CURRENT` field inside `FieldWandSheet` editable and generously sized per field (`lyrics`: tall scrollable textarea, `style`/`exclude`/`idea`: medium scrollable textarea, `title`: single-line input) passing edits into the wand call and discarding on Cancel; added 4 one-tap quick-direction preset chips in `lyrics` wand mode (`More specific`, `Tighter rhymes`, `Trim length`, `Punchier chorus`); removed redundant `Make more specific`, `[Section] + Regen Section`, and per-section syllable-spread pills from `Session` while keeping exact Suno character-count gauges and keeping `Flow check` inside `Write`; fixed `/api/rhymes` (clean headers, 6s timeout, 429 status handling), upgraded `rhymeHelper.ts` with NanoGPT `fastModel` lookup when an API key is configured (falling back cleanly to `/api/rhymes`), and switched the **Rhyme Helper** UI to explicit **Find** / **Enter** submission so typing never spams mid-word requests.
 - **Rescue Controls Overhaul, Placeholder Cleanup & History Search Fix Pass ✅ Complete:** Added 3 one-tap **Rescue mode preset pills** (`Light polish`, `Heavy remaster`, `Vibe shift`) above 6 amber toggle switches (`Preserve structure`, `Tighten verse length`, `Rewrite chorus`, `Punch up rhymes`, `Cut clichés / AI-slop`, `Remaster Style`) wired into `lyricPipeline.ts` and `systemPrompts.ts` (skipping the Style remaster LLM pass when `remasterStyle` is off to leave the pasted Style prompt untouched) plus 4 tappable starter chips under `Your intent / thoughts`; ensured blank `Write` drafts start with empty `title`/`lyrics` and real `placeholder` attributes and added placeholders to blank `Session` fields; wrapped `.studio-input`/`.studio-btn-*` in `@layer components` in `src/index.css` so Tailwind utility overrides like `pl-10` work properly and fixed the `HistoryScreen` search icon overlap with `pointer-events-none`.
 - **Split Rescue Intent Fields Pass ✅ Complete:** Split the overloaded Rescue intent box into two distinct optional fields — **`Original song idea / intent`** (`originalIdea` — preserve meaning, story, POV, and emotional core) and **`Rescue notes / what to fix`** (`creatorNotes` — cleanup/fix directions with the 4 starter chips underneath), both starting empty with focused placeholders; wired both clearly labeled sections into `formatRescuePromptBlock`, Rescue pipeline passes (Diagnose, Rewrite, Anti-slop, Style remaster), and `FieldWandSheet` contexts while preserving both across `Edit rescue paste` and `Re-rescue`.
+- **Collapsible Sections, `New` Tab Layout & Inspiration DNA Polish Pass ✅ Complete:** Added reusable accessible `CollapsibleSection.tsx` (open by default, chevron + `aria-expanded` + descriptive toggle labels) applied to **Session** (`Lyrics`, `Style Prompt`, `Exclude Styles` — keeping char gauge, `✨` wand, and `Copy` accessible in the header), **Rescue** (`Rescue controls`, `Original lyrics`), and **New** (`Inspiration DNA`); moved the `New` tab `Generate` trigger to a compact top-right amber square icon button (`h-11 w-11 rounded-xl`) beside the `Tagline` heading; placed `Vibe Vault`/`Clear` compactly below `Constraints` and reordered `Genre template`, `Mood`, and `Target BPM` above `Inspiration DNA`; replaced DNA API jargon with plain English and added a compact preview card (`BPM · duration · tags` + one-line phrasing note when an excerpt was analyzed), one-tap **`Use BPM`**, and **`Clear DNA`**; removed the static read-only `Inspiration DNA` info card from `SettingsScreen`.

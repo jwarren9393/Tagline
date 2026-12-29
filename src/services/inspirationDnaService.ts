@@ -119,6 +119,45 @@ export function buildAudioProfileFromDeezer(hint: DeezerTrackHint): AudioProfile
   }
 }
 
+export function formatDnaDuration(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds))
+  const m = Math.floor(total / 60)
+  const s = total % 60
+  return `${m}:${String(s).padStart(2, '0')}`
+}
+
+export function getDetectedDnaBpm(dna: InspirationDna | null | undefined): number | null {
+  const bpm = dna?.audioProfile?.bpm
+  if (typeof bpm !== 'number' || !Number.isFinite(bpm) || bpm <= 0) return null
+  return Math.round(bpm)
+}
+
+export function formatDnaPreviewLine(dna: InspirationDna | null | undefined): string {
+  if (!dna) return ''
+  const parts: string[] = []
+  const bpm = getDetectedDnaBpm(dna)
+  if (bpm !== null) parts.push(`${bpm} BPM`)
+  const dur = dna.audioProfile?.durationSeconds
+  if (typeof dur === 'number' && Number.isFinite(dur) && dur > 0) {
+    parts.push(formatDnaDuration(dur))
+  }
+  const tags = (dna.musicBrainzTags ?? []).map((t) => t.trim()).filter(Boolean).slice(0, 3)
+  if (tags.length > 0) parts.push(tags.join(', '))
+  return parts.join(' · ')
+}
+
+export function getDnaPhrasingNote(dna: InspirationDna | null | undefined): string | null {
+  if (!dna) return null
+  const hadExcerpt =
+    Boolean(dna.pastedExcerpt?.trim()) ||
+    Boolean(dna.sources?.includes('user_paste')) ||
+    Boolean(dna.sources?.includes('genius'))
+  if (!hadExcerpt) return null
+  const craft = (dna.lyricCraft ?? []).map((s) => s.trim()).filter(Boolean)[0]
+  if (craft) return craft
+  return null
+}
+
 export function isInspirationDnaEmpty(dna: InspirationDna): boolean {
   return (
     !dna.summary?.trim() &&
