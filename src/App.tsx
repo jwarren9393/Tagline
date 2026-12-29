@@ -702,6 +702,72 @@ export default function App() {
     setActiveTab('rescue')
   }
 
+  async function handleOpenDraftInSession(payload: {
+    title: string
+    lyrics: string
+    targetGenreMood?: string
+    bpm: number | null
+  }): Promise<void> {
+    const title = payload.title.trim()
+    const lyrics = payload.lyrics
+    const stylePrompt = payload.targetGenreMood?.trim() ?? ''
+    if (!lyrics.trim() && !stylePrompt) return
+
+    await flushCurrentSession()
+
+    const now = new Date().toISOString()
+    const ideaSnapshot: SongIdea = {
+      rawIdea: title || 'Songwriting draft',
+      mode: 'rescue',
+      isDirectPaste: true,
+      targetBpm: payload.bpm,
+      rescue: {
+        title,
+        lyrics,
+        stylePrompt,
+        excludeStyles: '',
+        targetBpm: payload.bpm,
+        preserveStructureStrictly: true,
+        tightenVerseLength: false,
+        rewriteChorus: false,
+      },
+    }
+    const result: GenerationResult = {
+      title,
+      lyrics,
+      stylePrompt,
+      excludeStyles: '',
+    }
+    const initialVersion = createVersionSnapshot({
+      result,
+      label: ORIGINAL_PASTE_LABEL,
+      source: 'edit',
+      createdAt: now,
+    })
+    const session: GenerationSession = {
+      id: makeSessionId(),
+      createdAt: now,
+      updatedAt: now,
+      idea: ideaSnapshot,
+      result,
+      evalSummary: promptEval.evaluateResult(result),
+      versions: [initialVersion],
+      pinned: false,
+      tags: [],
+    }
+
+    setSessionIdea(ideaSnapshot)
+    setActiveSession(session)
+    setUndoStack([])
+    setRedoStack([])
+    setPasses([])
+    setPendingChange(null)
+    setEditingFromSessionId(null)
+    setErrorMsg(null)
+    setActiveTab('session')
+    await persistSession(session)
+  }
+
   async function handleSendChat(
     message: string,
     label = 'Refine Chat rewrite',
@@ -852,6 +918,7 @@ export default function App() {
               onRecordingChange={setIsRecording}
               metronomeToggleSignal={metronomeToggleSignal}
               onSendToRescue={handleSendDraftToRescue}
+              onOpenInSession={(payload) => void handleOpenDraftInSession(payload)}
             />
           </ErrorBoundary>
         )}

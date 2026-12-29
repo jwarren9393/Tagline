@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { db } from '@/db/taglineDb'
 import {
   createBlankDraft,
@@ -8,6 +8,7 @@ import {
 } from '@/services/draftService'
 import { calculateTapTempoBpm, clampBpm } from '@/services/metronome'
 import { RhymeHelper } from '@/services/rhymeHelper'
+import { SyllableAnalyzer } from '@/services/syllableAnalyzer'
 import {
   appendToBoneyard,
   extractWordAtSelection,
@@ -22,24 +23,62 @@ import {
 } from '@/services/voiceMemoService'
 
 describe('RhymeHelper', () => {
-  it('returns perfect rhymes, slant rhymes, and syllable-grouped synonyms', () => {
-    const res = RhymeHelper.lookup('night')
-    expect(res.query).toBe('night')
-    expect(res.isEmpty).toBe(false)
-    expect(res.perfectRhymes).toContain('light')
-    expect(res.perfectRhymes).toContain('bright')
-    expect(res.perfectRhymes).not.toContain('night')
-    expect(Object.keys(res.synonymsBySyllables).length).toBeGreaterThan(0)
+  it('fetches phonetic rhymes from /api/rhymes, deduplicates lists, and keeps local synonyms', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      Response.json({
+        word: 'night',
+        perfectRhymes: ['light', 'bright', 'light'],
+        slantRhymes: ['bright', 'bite', 'white'],
+      }),
+    )
+
+    try {
+      const res = await RhymeHelper.lookup('night')
+      expect(fetchSpy).toHaveBeenCalledWith(
+        '/api/rhymes?word=night',
+        expect.objectContaining({ method: 'GET' }),
+      )
+      expect(res.query).toBe('night')
+      expect(res.isEmpty).toBe(false)
+      expect(res.error).toBeUndefined()
+      expect(res.perfectRhymes).toEqual(['light', 'bright'])
+      expect(res.slantRhymes).toEqual(['bite', 'white'])
+      expect(Object.keys(res.synonymsBySyllables).length).toBeGreaterThan(0)
+    } finally {
+      fetchSpy.mockRestore()
+    }
   })
 
-  it('handles empty or punctuation-only queries safely', () => {
-    expect(RhymeHelper.lookup('   ').isEmpty).toBe(true)
-    expect(RhymeHelper.lookup('...').isEmpty).toBe(true)
+  it('handles empty or punctuation-only queries without hitting the network', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    try {
+      expect((await RhymeHelper.lookup('   ')).isEmpty).toBe(true)
+      expect((await RhymeHelper.lookup('...')).isEmpty).toBe(true)
+      expect(fetchSpy).not.toHaveBeenCalled()
+    } finally {
+      fetchSpy.mockRestore()
+    }
   })
 
-  it('falls back to suffix matching for unknown words', () => {
-    const res = RhymeHelper.lookup('starlight')
-    expect(res.perfectRhymes).toContain('night')
+  it('returns a clean offline error fallback instead of junk vowel matches', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new Error('offline'))
+    try {
+      const res = await RhymeHelper.lookup('comfort')
+      expect(res.perfectRhymes).toEqual([])
+      expect(res.slantRhymes).toEqual([])
+      expect(res.error).toMatch(/internet connection/i)
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
+})
+
+describe('SyllableAnalyzer.hasAnalyzableLyrics', () => {
+  it('treats empty, tag-only, and ad-lib-only drafts as having no analyzable lyrics', () => {
+    expect(SyllableAnalyzer.hasAnalyzableLyrics('')).toBe(false)
+    expect(SyllableAnalyzer.hasAnalyzableLyrics('[Verse 1]\n\n[Chorus]\n')).toBe(false)
+    expect(SyllableAnalyzer.hasAnalyzableLyrics('[Verse 1]\n(oh yeah)\n(mm-hmm)\n')).toBe(false)
+    expect(SyllableAnalyzer.hasAnalyzableLyrics('[Verse 1]\nCoffee on the windowsill\n')).toBe(true)
   })
 })
 

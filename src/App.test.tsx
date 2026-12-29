@@ -837,4 +837,153 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
       spy.mockRestore()
     }
   })
+
+  it('treats tag-only drafts as empty in Flow check and reports clearly when clicked', async () => {
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Write' }))
+    await waitFor(() => {
+      expect(screen.getByLabelText('Draft lyrics')).toBeInTheDocument()
+    })
+
+    // Default blank draft contains `[Verse 1]\n\n[Chorus]\n`
+    expect(screen.getByText('Start writing to check syllable flow')).toBeInTheDocument()
+    expect(screen.queryByText(/Syllable flow looks even across sections/i)).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Flow check' }))
+    expect(screen.getByRole('status')).toHaveTextContent(/No lyric lines to analyze yet/i)
+    expect(screen.queryByRole('dialog', { name: 'Flow Check' })).not.toBeInTheDocument()
+  })
+
+  it('hands off a Write draft via Open in Session while preserving the prior session in Dexie', async () => {
+    const user = userEvent.setup()
+    await upsertSession({
+      id: 'prior-session-1',
+      createdAt: '2026-12-27T00:00:00.000Z',
+      updatedAt: '2026-12-27T00:00:00.000Z',
+      idea: { rawIdea: 'Existing session', mode: 'generate' },
+      result: {
+        title: 'Keep Me Safe',
+        lyrics: '[Verse 1]\nStill saved in Dexie',
+        stylePrompt: 'folk',
+        excludeStyles: '',
+      },
+      versions: [],
+      pinned: false,
+      tags: [],
+    })
+
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    )
+
+    // Open the prior session first
+    await user.click(screen.getByRole('link', { name: /history/i }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Keep Me Safe' })).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole('button', { name: 'Keep Me Safe' }))
+    await waitFor(() => {
+      expect(screen.getByLabelText('Song title')).toHaveValue('Keep Me Safe')
+    })
+
+    // Switch to Write, enter draft content, and click Open in Session
+    await user.click(screen.getByRole('button', { name: 'Write' }))
+    await waitFor(() => {
+      expect(screen.getByLabelText('Working title')).toBeInTheDocument()
+    })
+    await user.clear(screen.getByLabelText('Working title'))
+    await user.type(screen.getByLabelText('Working title'), 'Harbor Fog')
+    const lyricsBox = screen.getByLabelText('Draft lyrics')
+    await user.clear(lyricsBox)
+    await user.click(lyricsBox)
+    await user.paste('[Verse 1]\nSalt on the rusted rail')
+
+    await user.click(screen.getByRole('button', { name: 'Open in Session' }))
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Song title')).toHaveValue('Harbor Fog')
+    })
+    expect(screen.getByLabelText('Lyrics')).toHaveValue('[Verse 1]\nSalt on the rusted rail')
+
+    const versionsBtn = screen.getByRole('button', { name: 'Version history' })
+    expect(versionsBtn).toHaveTextContent('Versions (1)')
+    await user.click(versionsBtn)
+    expect(screen.getByRole('menuitem', { name: /1\. Original paste/i })).toBeInTheDocument()
+
+    const stored = await db.sessions.toArray()
+    expect(stored.some((s) => s.id === 'prior-session-1')).toBe(true)
+    expect(stored.some((s) => s.result.title === 'Harbor Fog')).toBe(true)
+  })
+
+  it('requires confirmation before deleting a draft and shows live Boneyard and Memos count badges', async () => {
+    const user = userEvent.setup()
+    const now = '2026-12-28T10:00:00.000Z'
+    await db.drafts.put({
+      id: 'draft-badge-1',
+      title: 'Night Ferry',
+      lyrics: '[Verse 1]\nWater under steel',
+      boneyard: 'spare hook one\n\nspare hook two\nspare hook three',
+      notes: '',
+      bpm: 96,
+      createdAt: now,
+      updatedAt: now,
+    })
+    await db.voiceMemos.put({
+      id: 'memo-badge-1',
+      draftId: 'draft-badge-1',
+      title: 'Take 1',
+      mimeType: 'audio/webm',
+      durationMs: 2500,
+      blob: new Blob(['audio-1'], { type: 'audio/webm' }),
+      createdAt: now,
+    })
+    await db.voiceMemos.put({
+      id: 'memo-badge-2',
+      draftId: 'draft-badge-1',
+      title: 'Take 2',
+      mimeType: 'audio/webm',
+      durationMs: 3200,
+      blob: new Blob(['audio-2'], { type: 'audio/webm' }),
+      createdAt: now,
+    })
+
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Write' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Boneyard (3)' })).toBeInTheDocument()
+    })
+    expect(screen.getByRole('button', { name: 'Memos (2)' })).toBeInTheDocument()
+
+    // Open Drafts sheet and verify delete confirmation protects the draft
+    await user.click(screen.getByRole('button', { name: /Night Ferry/i }))
+    await waitFor(() => {
+      expect(screen.getByRole('dialog', { name: 'Drafts' })).toBeInTheDocument()
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Delete Night Ferry' }))
+    expect(await db.drafts.count()).toBe(1)
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(await db.drafts.count()).toBe(1)
+
+    await user.click(screen.getByRole('button', { name: 'Delete Night Ferry' }))
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+
+    await waitFor(async () => {
+      expect(await db.drafts.get('draft-badge-1')).toBeUndefined()
+    })
+  })
 })

@@ -163,6 +163,74 @@ async function handleGenius(request: Request, url: URL, env: Env): Promise<Respo
   return proxyJsonGet(upstream.toString(), headers, 'Upstream Genius request failed')
 }
 
+function extractDatamuseWords(payload: unknown, excludeWord: string): string[] {
+  if (!Array.isArray(payload)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of payload) {
+    if (!item || typeof item !== 'object') continue
+    const raw = (item as { word?: unknown }).word
+    if (typeof raw !== 'string') continue
+    const word = raw.trim().toLowerCase()
+    if (!word || word === excludeWord || seen.has(word)) continue
+    seen.add(word)
+    out.push(word)
+  }
+  return out
+}
+
+async function handleRhymes(request: Request, url: URL): Promise<Response> {
+  const wrong = rejectWrongMethod(request, 'GET')
+  if (wrong) return wrong
+
+  const rawWord = url.searchParams.get('word') ?? ''
+  const word = rawWord.trim().toLowerCase().replace(/[^a-z'-]/g, '')
+  if (!word) {
+    return jsonNoStore({ error: 'Missing word query parameter' }, { status: 400 })
+  }
+
+  const perfectUrl = new URL('https://api.datamuse.com/words')
+  perfectUrl.searchParams.set('rel_rhy', word)
+  perfectUrl.searchParams.set('max', '24')
+
+  const slantUrl = new URL('https://api.datamuse.com/words')
+  slantUrl.searchParams.set('rel_nry', word)
+  slantUrl.searchParams.set('max', '24')
+
+  const headers = new Headers({
+    Accept: 'application/json',
+    'User-Agent': DNA_USER_AGENT,
+  })
+
+  try {
+    const [perfectRes, slantRes] = await Promise.all([
+      fetch(perfectUrl.toString(), { method: 'GET', headers }),
+      fetch(slantUrl.toString(), { method: 'GET', headers }),
+    ])
+
+    if (!perfectRes.ok && !slantRes.ok) {
+      return jsonNoStore({ error: 'Upstream rhyme lookup failed' }, { status: 502 })
+    }
+
+    const [perfectPayload, slantPayload] = await Promise.all([
+      perfectRes.ok ? perfectRes.json().catch(() => []) : Promise.resolve([]),
+      slantRes.ok ? slantRes.json().catch(() => []) : Promise.resolve([]),
+    ])
+
+    const perfectRhymes = extractDatamuseWords(perfectPayload, word)
+    const perfectSet = new Set(perfectRhymes)
+    const slantRhymes = extractDatamuseWords(slantPayload, word).filter((w) => !perfectSet.has(w))
+
+    return jsonNoStore({
+      word,
+      perfectRhymes,
+      slantRhymes,
+    })
+  } catch {
+    return jsonNoStore({ error: 'Upstream rhyme lookup failed' }, { status: 502 })
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url)
@@ -175,6 +243,10 @@ export default {
         )
       }
       return jsonNoStore({ ok: true })
+    }
+
+    if (url.pathname === '/api/rhymes') {
+      return handleRhymes(request, url)
     }
 
     if (url.pathname === '/api/dna/musicbrainz') {

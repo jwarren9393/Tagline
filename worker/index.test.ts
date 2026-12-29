@@ -280,4 +280,70 @@ describe('Tagline Worker', () => {
       upstreamSpy.mockRestore()
     }
   })
+
+  it('proxies GET /api/rhymes with no-store, deduplicates lists, and handles errors', async () => {
+    const { env } = createMockEnv()
+
+    const wrongMethod = await worker.fetch(
+      new Request('https://tagline.example/api/rhymes?word=same', { method: 'POST' }),
+      env,
+    )
+    expect(wrongMethod.status).toBe(405)
+    expect(wrongMethod.headers.get('Cache-Control')).toBe('no-store')
+
+    const missingWord = await worker.fetch(
+      new Request('https://tagline.example/api/rhymes'),
+      env,
+    )
+    expect(missingWord.status).toBe(400)
+    expect(missingWord.headers.get('Cache-Control')).toBe('no-store')
+
+    const upstreamSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        Response.json([{ word: 'name' }, { word: 'flame' }, { word: 'same' }, { word: 'name' }]),
+      )
+      .mockResolvedValueOnce(
+        Response.json([{ word: 'flame' }, { word: 'rain' }, { word: 'pain' }, { word: 'rain' }]),
+      )
+
+    try {
+      const res = await worker.fetch(
+        new Request('https://tagline.example/api/rhymes?word=Same'),
+        env,
+      )
+      expect(res.status).toBe(200)
+      expect(res.headers.get('Cache-Control')).toBe('no-store')
+      await expect(res.json()).resolves.toEqual({
+        word: 'same',
+        perfectRhymes: ['name', 'flame'],
+        slantRhymes: ['rain', 'pain'],
+      })
+      expect(String(upstreamSpy.mock.calls[0]?.[0])).toBe(
+        'https://api.datamuse.com/words?rel_rhy=same&max=24',
+      )
+      expect(String(upstreamSpy.mock.calls[1]?.[0])).toBe(
+        'https://api.datamuse.com/words?rel_nry=same&max=24',
+      )
+    } finally {
+      upstreamSpy.mockRestore()
+    }
+
+    const failSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce(new Error('offline'))
+
+    try {
+      const errRes = await worker.fetch(
+        new Request('https://tagline.example/api/rhymes?word=comfort'),
+        env,
+      )
+      expect(errRes.status).toBe(502)
+      expect(errRes.headers.get('Cache-Control')).toBe('no-store')
+      await expect(errRes.json()).resolves.toEqual({ error: 'Upstream rhyme lookup failed' })
+    } finally {
+      failSpy.mockRestore()
+    }
+  })
 })

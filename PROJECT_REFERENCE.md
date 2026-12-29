@@ -4,7 +4,7 @@
 >
 > **Agent guide:** [`AGENTS.md`](AGENTS.md) · **User guide:** [`README.md`](README.md)
 >
-> **Last updated:** 2026-12-28 · **Phase:** Blank Session & Direct Suno Paste · **Tests:** 100
+> **Last updated:** 2026-12-28 · **Phase:** Write Tab Fixes & QoL Pass · **Tests:** 105
 
 ---
 
@@ -38,11 +38,11 @@ Tagline/
 │   └── icons/                  # 192px, 512px, 512px maskable PWA icons
 ├── worker/
 │   ├── env.d.ts                # Optional Worker secret types (GENIUS_API_TOKEN?: string)
-│   ├── index.ts                # GET /api/health, stateless /api/nanogpt/* proxy, /api/dna/* proxy routes, 404 on unknown /api/*, ASSETS fallback
-│   └── index.test.ts           # Worker unit tests (10 tests)
+│   ├── index.ts                # GET /api/health, GET /api/rhymes (Datamuse proxy), stateless /api/nanogpt/* proxy, /api/dna/* proxy routes, 404 on unknown /api/*, ASSETS fallback
+│   └── index.test.ts           # Worker unit tests (11 tests)
 └── src/
     ├── main.tsx · App.tsx · index.css # Install capture, single-shell nav, keyboard shortcuts, ErrorBoundary & PWA polish
-    ├── App.test.tsx            # Studio shell, Settings Hub, Vibe Vault, Songwriting->Rescue handoff, 2-tab Session, Review Sheet, AI Review->Refine, Versions popover, Blank Session & Direct Suno Paste tests (16 tests)
+    ├── App.test.tsx            # Studio shell, Settings Hub, Vibe Vault, Songwriting->Rescue & Open in Session handoff, 2-tab Session, Review Sheet, AI Review->Refine, Versions popover, Blank Session & Direct Suno Paste, Flow check, draft delete confirm & badges tests (19 tests)
     ├── themeContrast.test.ts   # WCAG AA (>= 4.5:1) contrast checks for src/index.css tokens (10 tests)
     ├── test/setup.ts           # fake-indexeddb + @testing-library/jest-dom
     ├── types/
@@ -60,7 +60,7 @@ Tagline/
     │   ├── exportService.ts    # tagline.session / tagline.history / tagline.backup envelopes & Suno pack
     │   └── exportService.test.ts
     ├── services/
-    │   ├── syllableAnalyzer.ts # Heuristic English syllable counter (skips ad-lib-only lines) + section consistency & outlier analysis
+    │   ├── syllableAnalyzer.ts # Heuristic English syllable counter (skips ad-lib-only lines, `hasAnalyzableLyrics`) + section consistency & outlier analysis
     │   ├── clicheDetector.ts   # Local cliché family scanner
     │   ├── promptEval.ts       # Deterministic Suno readiness harness
     │   ├── promptEval.test.ts  # Regression gate: good >= 85%, bad < 65%
@@ -78,12 +78,12 @@ Tagline/
     │   ├── llmJudge.ts         # Unified AI Review rubric call, legacy `;`-split item normalizer & structured Refine prompt builder
     │   ├── lyricPipeline.ts    # Generate & Lyric Rescue multi-pass pipeline, Split-Model, streaming, cancel/resume, A/B, Refine, Chat
     │   ├── lyricPipeline.test.ts
-    │   ├── rhymeHelper.ts      # Offline perfect/slant rhyme & syllable-grouped synonym helper
+    │   ├── rhymeHelper.ts      # Datamuse `/api/rhymes` phonetic perfect/slant rhyme client + local syllable-grouped synonyms (no junk vowel fallback)
     │   ├── songwritingHelpers.ts # Quick Suno structure tag insertion, word-at-cursor extraction & replacement, boneyard helper
     │   ├── metronome.ts        # Sample-accurate Web Audio API lookahead scheduler metronome & tap tempo
     │   ├── voiceMemoService.ts # MediaRecorder MIME selection & Dexie voice memo storage
     │   ├── draftService.ts     # Draft CRUD + transactional delete with linked voice memos
-    │   ├── songwriting.test.ts # Songwriting helper, metronome, draft & memo Dexie tests (10 tests)
+    │   ├── songwriting.test.ts # Songwriting helper, rhyme client, hasAnalyzableLyrics, metronome, draft & memo Dexie tests (11 tests)
     │   ├── installPrompt.ts    # Early beforeinstallprompt capture & subscription helpers
     │   ├── craftEngines.test.ts
     │   ├── nanogptClient.ts    # fetch + ReadableStream SSE, AbortController, non-stream fallback
@@ -125,6 +125,7 @@ Tagline/
 - All `/api/*` routes explicitly set `Cache-Control: no-store` (`public/_headers` only covers static assets).
 - Routes:
   - `GET|HEAD /api/health` → `200 { "ok": true }`
+  - `GET /api/rhymes?word=...` → proxy to `https://api.datamuse.com/words` (`rel_rhy` & `rel_nry`), returning deduplicated `{ word, perfectRhymes, slantRhymes }` with `Cache-Control: no-store`
   - `GET /api/dna/musicbrainz?artist=...` → proxy to `https://musicbrainz.org/ws/2/artist` with custom `User-Agent: Tagline/1.0 (https://github.com/jwarren9393/Tagline)`
   - `GET /api/dna/deezer?q=...&limit=...` or `?id=<digits>` → proxy to `https://api.deezer.com/search/track` or `/track/:id` for BPM, duration, and gain
   - `GET /api/dna/genius?q=...` → proxy to `https://api.genius.com/search` using optional `GENIUS_API_TOKEN` Worker secret; returns `200 { "skipped": true, "reason": "GENIUS_API_TOKEN not configured" }` when unset
@@ -163,3 +164,4 @@ Tagline/
 - **Session Simplification & Review-Sheet Overhaul ✅ Complete:** Simplified both `New` and `Rescue` sessions to 2 tabs (`Lyrics & Style | Refine Chat`), moved secondary actions (`Export .tagline.json`, `Save vibe`, mode-aware `Regenerate`/`Re-rescue` & `Edit as new idea`/`Edit rescue paste`, Tags, Pass notes) into a compact `⋯ More` menu, removed unused UI (`Share Suno Pack`, `A/B test`, `Lines & Locks`, `Diff` tab, `Suno feedback notes`, `Takes & Links`, `PromptEval` checklist UI), replaced the split judge UI with a unified collapsible **AI Review** (`llmJudge.ts` focused on qualitative craft), introduced universal **Accept / Reject** `ReviewChangesSheet.tsx` for every AI mutation, fixed `0–X syl` ad-lib-only section spreads in `syllableAnalyzer.ts`, added automatic `Restored:` chain deduplication on Dexie load/save and `.tagline.json` import, and replaced the native `<select>` with an interactive **`Versions (N)`** popover supporting per-version delete and `Keep current only`.
 - **AI Review → Refine Pipeline ✅ Complete:** Added `normalizeJudgeItems` & `buildJudgeRefineMessage` in `llmJudge.ts` (cleanly splitting both structured arrays and legacy `;`-delimited review strings, and formatting bulleted display notes instead of `; `-joined walls of text), updated `EvalPanel.tsx` to render individual bulleted Strengths, selectable Suggestion checkboxes with a `Select all / None` toggle (all checked by default when a new review runs), and an **`Apply selected (N)`** button next to `Re-run AI Review`, and added an optional **`Include AI Review (N selected)`** toggle chip in `Refine Chat` (`ResultsWorkspace.tsx`) that injects checked suggestions alongside user instructions (or sends with an empty box) while keeping manual free-text refining untouched and routing every proposed change through the **Accept / Reject `ReviewChangesSheet`**.
 - **Blank Session & Direct Suno Paste Flow ✅ Complete:** Added **`New blank session`** to the Session `⋯ More` menu and empty-state view (flushing the active session with all edits, `llmJudge`, and `versions` to Dexie before switching, and deferring persistence of the blank session until it has actual content), added **`Open in Session`** next to `Rescue Lyrics` on the Rescue tab (skipping the 5-pass pipeline and seeding the initial version snapshot as **`Original paste`**), and added `isDirectPaste` + `ORIGINAL_PASTE_LABEL` / `getInitialVersionLabel` in `versionHistory.ts` so accepting an AI edit on a pasted blank session preserves the untouched starting state as **`Original paste`**.
+- **Write Tab (Songwriting Studio) Fixes & QoL Pass ✅ Complete:** Added CORS-free **`GET /api/rhymes?word=...`** proxy in `worker/index.ts` querying Datamuse (`rel_rhy` & `rel_nry`) with `Cache-Control: no-store` and cross-list deduplication; replaced the naive offline vowel-nucleus dictionary in `rhymeHelper.ts` with the `/api/rhymes` client (retaining curated local synonyms and clean offline/error messaging) and added one-tap **Replace word** alongside **Copy** on each rhyme chip when opened from a word in the editor; added `SyllableAnalyzer.hasAnalyzableLyrics` so tag-only/empty/ad-lib-only drafts show `Start writing to check syllable flow` instead of a false-positive green check and display a clear inline notice when **Flow check** is clicked with no lyrics; polished metronome `-`/`+` vs `Tap` spacing and added a right-edge fade mask + desktop `‹ / ›` scroll buttons on the Suno structure tag strip; added **`Open in Session`** next to **`Send to Lyric Rescue`** (preserving the prior session in Dexie and seeding **`Original paste`**), inline draft delete confirmation (`Delete` / `Cancel`), and live `Boneyard (N)` / `Memos (N)` count badges on the top pills.

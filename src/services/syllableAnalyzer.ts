@@ -45,6 +45,17 @@ export const SyllableAnalyzer = {
     return words.reduce((sum, w) => sum + this.countWord(w), 0)
   },
 
+  hasAnalyzableLyrics(lyrics: string): boolean {
+    for (const raw of lyrics.split('\n')) {
+      const line = raw.trim()
+      if (line.length === 0) continue
+      if (tagRe.test(line)) continue
+      if (this.isAdLibOnlyLine(line)) continue
+      if (this.countLine(line) > 0) return true
+    }
+    return false
+  },
+
   analyze(lyrics: string): LyricFeedback {
     const lines = lyrics.split('\n')
     const sections: SectionSyllableSummary[] = []
