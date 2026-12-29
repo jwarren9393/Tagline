@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   BookmarkPlus,
+  Check,
   ChevronDown,
   Copy,
   Download,
   History,
   Loader2,
   MoreHorizontal,
+  Plus,
   Redo2,
   RefreshCw,
   Send,
@@ -25,6 +27,7 @@ import {
 } from '@/backup/exportService'
 import { db } from '@/db/taglineDb'
 import { extractSectionTags } from '@/services/diffService'
+import { buildJudgeRefineMessage, normalizeJudgeItems } from '@/services/llmJudge'
 import { SunoLimits, type SunoCharGauge } from '@/services/sunoLimits'
 import { SyllableAnalyzer } from '@/services/syllableAnalyzer'
 import type {
@@ -52,7 +55,7 @@ interface ResultsWorkspaceProps {
   onMakeMoreSpecific: () => Promise<void>
   onRegenerateSection: (sectionTag: string) => Promise<void>
   onRunJudge: () => Promise<void>
-  onSendChat: (message: string) => Promise<string>
+  onSendChat: (message: string, label?: string) => Promise<string>
   onRegeneratePrompt: (idea: SongIdea) => void
   onEditAsNewIdea: (idea: SongIdea) => void
   busyAction: string | null
@@ -116,7 +119,57 @@ export function ResultsWorkspace({
   const [sectionTag, setSectionTag] = useState<string>('')
   const [chatInput, setChatInput] = useState('')
   const [chatReply, setChatReply] = useState<string | null>(null)
+  const [includeReviewInChat, setIncludeReviewInChat] = useState(false)
   const [tagInput, setTagInput] = useState('')
+
+  const judgeFixes = useMemo(
+    () => normalizeJudgeItems(result.llmJudge?.fixes),
+    [result.llmJudge?.fixes],
+  )
+
+  const fixSelectionKey = `${session.id}:${result.llmJudge?.ranAt ?? ''}:${judgeFixes.length}`
+  const [fixSelectionState, setFixSelectionState] = useState<{
+    key: string
+    indices: number[]
+  }>(() => ({ key: fixSelectionKey, indices: judgeFixes.map((_, i) => i) }))
+
+  const selectedFixIndices = useMemo(
+    () =>
+      fixSelectionState.key === fixSelectionKey
+        ? fixSelectionState.indices
+        : judgeFixes.map((_, i) => i),
+    [fixSelectionState, fixSelectionKey, judgeFixes],
+  )
+
+  const selectedFixItems = useMemo(() => {
+    const selectedSet = new Set(selectedFixIndices)
+    return judgeFixes.filter((_, i) => selectedSet.has(i))
+  }, [judgeFixes, selectedFixIndices])
+
+  function handleToggleFix(index: number): void {
+    const base =
+      fixSelectionState.key === fixSelectionKey
+        ? fixSelectionState.indices
+        : judgeFixes.map((_, i) => i)
+    const next = base.includes(index)
+      ? base.filter((i) => i !== index)
+      : [...base, index].sort((a, b) => a - b)
+    setFixSelectionState({ key: fixSelectionKey, indices: next })
+  }
+
+  function handleSetAllFixes(selected: boolean): void {
+    setFixSelectionState({
+      key: fixSelectionKey,
+      indices: selected ? judgeFixes.map((_, i) => i) : [],
+    })
+  }
+
+  async function handleApplySelectedFixes(fixes: string[]): Promise<void> {
+    if (fixes.length === 0 || busyAction) return
+    const prompt = buildJudgeRefineMessage(fixes)
+    const reply = await onSendChat(prompt, 'Apply AI Review suggestions')
+    if (reply) setChatReply(reply)
+  }
 
   const moreMenuRef = useRef<HTMLDivElement | null>(null)
   const versionsMenuRef = useRef<HTMLDivElement | null>(null)
@@ -208,10 +261,17 @@ export function ResultsWorkspace({
     onUpdateMeta?.({ tags: tags.filter((t) => t !== target) })
   }
 
+  const canSendChat =
+    !busyAction &&
+    (chatInput.trim().length > 0 || (includeReviewInChat && selectedFixItems.length > 0))
+
   async function handleChatSubmit(): Promise<void> {
-    const msg = chatInput.trim()
-    if (!msg || busyAction) return
-    const reply = await onSendChat(msg)
+    if (!canSendChat) return
+    const useReview = includeReviewInChat && selectedFixItems.length > 0
+    const msg = useReview
+      ? buildJudgeRefineMessage(selectedFixItems, chatInput)
+      : chatInput.trim()
+    const reply = await onSendChat(msg, 'Refine Chat rewrite')
     if (reply) setChatReply(reply)
     setChatInput('')
   }
@@ -651,7 +711,12 @@ export function ResultsWorkspace({
           <EvalPanel
             llmJudge={result.llmJudge}
             judgeRunning={busyAction === 'judge'}
+            applyRunning={busyAction === 'chat'}
             onRunJudge={onRunJudge}
+            selectedFixIndices={selectedFixIndices}
+            onToggleFix={handleToggleFix}
+            onSetAllFixes={handleSetAllFixes}
+            onApplySelected={(fixes) => void handleApplySelectedFixes(fixes)}
           />
         </div>
       )}
@@ -669,21 +734,47 @@ export function ResultsWorkspace({
               minRows={2}
               value={chatInput}
               onChange={(e) => setChatInput(e.target.value)}
-              placeholder="e.g., Make more lines rhyme in Verse 2."
+              placeholder={
+                includeReviewInChat && selectedFixItems.length > 0
+                  ? 'Optional extra instructions (or leave blank to apply selected suggestions)…'
+                  : 'e.g., Make more lines rhyme in Verse 2.'
+              }
             />
-            <button
-              type="button"
-              disabled={!chatInput.trim() || Boolean(busyAction)}
-              onClick={handleChatSubmit}
-              className="studio-btn-primary text-xs"
-            >
-              {busyAction === 'chat' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Send className="h-3.5 w-3.5" />
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={!canSendChat}
+                onClick={handleChatSubmit}
+                className="studio-btn-primary text-xs"
+              >
+                {busyAction === 'chat' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Send className="h-3.5 w-3.5" />
+                )}
+                Send to Tagline
+              </button>
+
+              {judgeFixes.length > 0 && (
+                <button
+                  type="button"
+                  aria-pressed={includeReviewInChat}
+                  onClick={() => setIncludeReviewInChat((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                    includeReviewInChat
+                      ? 'border-mint/50 bg-mint/15 text-mint'
+                      : 'border-line bg-ink-soft text-text-muted hover:text-text hover:border-text-muted'
+                  }`}
+                >
+                  {includeReviewInChat ? (
+                    <Check className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <Plus className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span>Include AI Review ({selectedFixItems.length} selected)</span>
+                </button>
               )}
-              Send to Tagline
-            </button>
+            </div>
           </div>
           {chatReply && (
             <div className="rounded-lg border border-line bg-ink p-3 space-y-2">

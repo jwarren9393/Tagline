@@ -1,19 +1,81 @@
-import { useState } from 'react'
-import { ChevronDown, ChevronUp, Loader2, Sparkles } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { ChevronDown, ChevronUp, Loader2, Sparkles, Wand2 } from 'lucide-react'
+import { normalizeJudgeItems } from '@/services/llmJudge'
 import type { LlmJudgeSummary } from '@/types/tagline'
 
 interface EvalPanelProps {
   llmJudge?: LlmJudgeSummary | null
   judgeRunning?: boolean
+  applyRunning?: boolean
   onRunJudge?: () => void
+  selectedFixIndices?: number[]
+  onToggleFix?: (index: number) => void
+  onSetAllFixes?: (selected: boolean) => void
+  onApplySelected?: (selectedFixes: string[]) => void
 }
 
 export function EvalPanel({
   llmJudge,
   judgeRunning = false,
+  applyRunning = false,
   onRunJudge,
+  selectedFixIndices,
+  onToggleFix,
+  onSetAllFixes,
+  onApplySelected,
 }: EvalPanelProps) {
   const [expanded, setExpanded] = useState(true)
+
+  const strengths = useMemo(
+    () => normalizeJudgeItems(llmJudge?.strengths),
+    [llmJudge?.strengths],
+  )
+  const fixes = useMemo(
+    () => normalizeJudgeItems(llmJudge?.fixes),
+    [llmJudge?.fixes],
+  )
+
+  const selectionKey = `${llmJudge?.ranAt ?? ''}:${fixes.length}`
+  const [internalState, setInternalState] = useState<{
+    key: string
+    indices: number[]
+  }>(() => ({ key: selectionKey, indices: fixes.map((_, i) => i) }))
+
+  const internalSelected = useMemo(
+    () => (internalState.key === selectionKey ? internalState.indices : fixes.map((_, i) => i)),
+    [internalState, selectionKey, fixes],
+  )
+
+  const isControlled = selectedFixIndices !== undefined
+  const activeIndices = isControlled ? selectedFixIndices : internalSelected
+  const activeSet = useMemo(() => new Set(activeIndices), [activeIndices])
+
+  const selectedItems = useMemo(
+    () => fixes.filter((_, i) => activeSet.has(i)),
+    [fixes, activeSet],
+  )
+  const selectedCount = selectedItems.length
+  const allSelected = fixes.length > 0 && selectedCount === fixes.length
+
+  const handleToggle = (index: number) => {
+    if (onToggleFix) {
+      onToggleFix(index)
+      return
+    }
+    const base = internalState.key === selectionKey ? internalState.indices : fixes.map((_, i) => i)
+    const next = base.includes(index)
+      ? base.filter((i) => i !== index)
+      : [...base, index].sort((a, b) => a - b)
+    setInternalState({ key: selectionKey, indices: next })
+  }
+
+  const handleSetAll = (selected: boolean) => {
+    if (onSetAllFixes) {
+      onSetAllFixes(selected)
+      return
+    }
+    setInternalState({ key: selectionKey, indices: selected ? fixes.map((_, i) => i) : [] })
+  }
 
   const pct =
     llmJudge && llmJudge.maxScore > 0
@@ -49,11 +111,26 @@ export function EvalPanel({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {fixes.length > 0 && onApplySelected && (
+            <button
+              type="button"
+              disabled={selectedCount === 0 || applyRunning || judgeRunning}
+              onClick={() => onApplySelected(selectedItems)}
+              className="studio-btn-primary text-xs py-1.5"
+            >
+              {applyRunning ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Wand2 className="h-3.5 w-3.5" />
+              )}
+              Apply selected ({selectedCount})
+            </button>
+          )}
           {onRunJudge && (
             <button
               type="button"
-              disabled={judgeRunning}
+              disabled={judgeRunning || applyRunning}
               onClick={() => {
                 setExpanded(true)
                 onRunJudge()
@@ -86,19 +163,51 @@ export function EvalPanel({
       </div>
 
       {llmJudge && expanded && (
-        <div className="rounded-lg border border-line bg-ink-soft p-3 space-y-1.5 text-xs">
+        <div className="rounded-lg border border-line bg-ink-soft p-3 space-y-3 text-xs">
           <p className="text-text leading-relaxed">{llmJudge.summary}</p>
-          {llmJudge.strengths.length > 0 && (
-            <p className="text-mint">
-              <strong className="font-semibold">Strengths:</strong>{' '}
-              {llmJudge.strengths.join('; ')}
-            </p>
+
+          {strengths.length > 0 && (
+            <div className="space-y-1">
+              <div className="font-semibold text-mint">Strengths</div>
+              <ul className="list-disc pl-4 space-y-1 text-mint/95 leading-relaxed">
+                {strengths.map((item, idx) => (
+                  <li key={idx}>{item}</li>
+                ))}
+              </ul>
+            </div>
           )}
-          {llmJudge.fixes.length > 0 && (
-            <p className="text-amber">
-              <strong className="font-semibold">Suggestions:</strong>{' '}
-              {llmJudge.fixes.join('; ')}
-            </p>
+
+          {fixes.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-semibold text-amber">Suggestions</div>
+                <button
+                  type="button"
+                  onClick={() => handleSetAll(!allSelected)}
+                  className="text-[11px] font-medium text-text-muted hover:text-text underline underline-offset-2 cursor-pointer"
+                >
+                  {allSelected ? 'None' : 'Select all'}
+                </button>
+              </div>
+              <ul className="space-y-1.5">
+                {fixes.map((item, idx) => {
+                  const checked = activeSet.has(idx)
+                  return (
+                    <li key={idx}>
+                      <label className="flex items-start gap-2 rounded-md border border-transparent hover:border-line/70 hover:bg-ink-elevated/60 px-1.5 py-1 transition-colors cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => handleToggle(idx)}
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-amber rounded cursor-pointer"
+                        />
+                        <span className="text-amber leading-relaxed">{item}</span>
+                      </label>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
           )}
         </div>
       )}

@@ -2,10 +2,16 @@
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
+import { ResultsWorkspace } from '@/components/ResultsWorkspace'
 import { ReviewChangesSheet, type PendingSongChange } from '@/components/ReviewChangesSheet'
 import { EvalPanel } from '@/components/EvalPanel'
+import {
+  buildJudgeRefineMessage,
+  formatJudgeDisplayNotes,
+  normalizeJudgeItems,
+} from '@/services/llmJudge'
 import { db, getApiKey, getSettings, upsertSession } from '@/db/taglineDb'
 import {
   kGoodLyricsFixture as kGoodLyrics,
@@ -501,5 +507,161 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     const stored = await db.sessions.get('ver-pop-1')
     expect(stored?.versions).toHaveLength(1)
     expect(stored?.versions?.[0].id).toBe('v3')
+  })
+
+  it('normalizes structured arrays and legacy semicolon-delimited AI Review items', () => {
+    expect(normalizeJudgeItems(['Sharp hook', 'Clear imagery'])).toEqual([
+      'Sharp hook',
+      'Clear imagery',
+    ])
+    expect(normalizeJudgeItems(['Strong chorus; Tight meter.; Natural voice'])).toEqual([
+      'Strong chorus',
+      'Tight meter.',
+      'Natural voice',
+    ])
+    expect(normalizeJudgeItems('Fix verse 1; Cut cliché in bridge')).toEqual([
+      'Fix verse 1',
+      'Cut cliché in bridge',
+    ])
+
+    const formatted = formatJudgeDisplayNotes({
+      score: 80,
+      maxScore: 100,
+      summary: 'Solid draft.',
+      strengths: ['Earworm hook; Vivid nouns'],
+      fixes: ['Tighten verse 2; Vary chorus ending'],
+      ranAt: '2026-12-28T00:00:00.000Z',
+    })
+    expect(formatted).toContain('- Earworm hook')
+    expect(formatted).toContain('- Vivid nouns')
+    expect(formatted).toContain('- Tighten verse 2')
+    expect(formatted).toContain('- Vary chorus ending')
+    expect(formatted).not.toContain(';')
+
+    expect(buildJudgeRefineMessage(['Fix verse 2'], 'Keep it upbeat')).toContain(
+      'Keep it upbeat',
+    )
+    expect(buildJudgeRefineMessage(['Fix verse 2'], 'Keep it upbeat')).toContain(
+      '1. Fix verse 2',
+    )
+    expect(buildJudgeRefineMessage(['Fix verse 2'], '')).toContain('1. Fix verse 2')
+  })
+
+  it('renders legacy semicolon AI Review strings as clean rows and supports selective Apply', async () => {
+    const user = userEvent.setup()
+    const onApplySelected = vi.fn()
+
+    render(
+      <EvalPanel
+        llmJudge={{
+          score: 76,
+          maxScore: 100,
+          summary: 'Good bones.',
+          strengths: ['Strong imagery; Honest voice'],
+          fixes: ['Tighten verse 2; Cut cliché in bridge'],
+          ranAt: '2026-12-28T00:00:00.000Z',
+        }}
+        onRunJudge={() => {}}
+        onApplySelected={onApplySelected}
+      />,
+    )
+
+    // Individual bullet items and checkbox rows rendered
+    expect(screen.getByText('Strong imagery')).toBeInTheDocument()
+    expect(screen.getByText('Honest voice')).toBeInTheDocument()
+    const checkboxes = screen.getAllByRole('checkbox')
+    expect(checkboxes).toHaveLength(2)
+    expect(checkboxes[0]).toBeChecked()
+    expect(checkboxes[1]).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Apply selected (2)' })).toBeInTheDocument()
+
+    // Deselect first item
+    await user.click(checkboxes[0])
+    expect(screen.getByRole('button', { name: 'Apply selected (1)' })).toBeInTheDocument()
+
+    // Trigger Apply selected (1)
+    await user.click(screen.getByRole('button', { name: 'Apply selected (1)' }))
+    expect(onApplySelected).toHaveBeenCalledWith(['Cut cliché in bridge'])
+
+    // Toggle None / Select all
+    await user.click(screen.getByRole('button', { name: 'Select all' }))
+    expect(screen.getByRole('button', { name: 'Apply selected (2)' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'None' }))
+    expect(screen.getByRole('button', { name: 'Apply selected (0)' })).toBeDisabled()
+  })
+
+  it('supports Refine Chat with and without AI Review context toggle', async () => {
+    const user = userEvent.setup()
+    const onSendChat = vi.fn<(message: string, label?: string) => Promise<string>>(
+      async () => 'Proposed rewrite ready.',
+    )
+
+    render(
+      <ResultsWorkspace
+        session={{
+          id: 'sess-review-chat',
+          createdAt: '2026-12-28T00:00:00.000Z',
+          updatedAt: '2026-12-28T00:00:00.000Z',
+          idea: { rawIdea: 'Late train home', mode: 'generate' },
+          result: {
+            title: 'Last Train',
+            lyrics: '[Verse 1]\nNeon lights fade out',
+            stylePrompt: 'indie folk',
+            excludeStyles: '',
+            llmJudge: {
+              score: 74,
+              maxScore: 100,
+              summary: 'Needs fresher imagery.',
+              strengths: ['Warm pacing'],
+              fixes: ['Replace neon lights cliché', 'Sharpen chorus hook'],
+              ranAt: '2026-12-28T00:00:00.000Z',
+            },
+          },
+          versions: [],
+          tags: [],
+        }}
+        onUpdateResult={() => {}}
+        onUndo={() => {}}
+        onRedo={() => {}}
+        canUndo={false}
+        canRedo={false}
+        onSelectVersion={() => {}}
+        onMakeMoreSpecific={async () => {}}
+        onRegenerateSection={async () => {}}
+        onRunJudge={async () => {}}
+        onSendChat={onSendChat}
+        onRegeneratePrompt={() => {}}
+        onEditAsNewIdea={() => {}}
+        busyAction={null}
+      />,
+    )
+
+    // Uncheck second suggestion on Lyrics & Style tab; selection should persist into Refine Chat
+    const checkboxes = screen.getAllByRole('checkbox')
+    await user.click(checkboxes[1])
+
+    // Switch to Refine Chat tab
+    await user.click(screen.getByRole('button', { name: 'Refine Chat' }))
+    const toggle = screen.getByRole('button', { name: /Include AI Review \(1 selected\)/i })
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+
+    // Send WITHOUT AI Review context (custom prompt only)
+    const input = screen.getByRole('textbox', { name: 'Refinement chat message' })
+    await user.type(input, 'Make verse 1 punchier')
+    await user.click(screen.getByRole('button', { name: 'Send to Tagline' }))
+
+    expect(onSendChat).toHaveBeenCalledTimes(1)
+    expect(onSendChat).toHaveBeenLastCalledWith('Make verse 1 punchier', 'Refine Chat rewrite')
+
+    // Enable AI Review toggle and send WITH empty text box
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    const sendBtn = screen.getByRole('button', { name: 'Send to Tagline' })
+    expect(sendBtn).toBeEnabled()
+    await user.click(sendBtn)
+
+    expect(onSendChat).toHaveBeenCalledTimes(2)
+    expect(onSendChat.mock.calls[1][0]).toContain('1. Replace neon lights cliché')
+    expect(onSendChat.mock.calls[1][0]).not.toContain('Sharpen chorus hook')
   })
 })

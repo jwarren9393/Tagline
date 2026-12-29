@@ -12,14 +12,57 @@ function stringList(value: unknown): string[] {
   return value.map((e) => String(e).trim()).filter((s) => s.length > 0)
 }
 
+/**
+ * Normalizes AI Review list items (strengths / suggestions).
+ * Handles both structured arrays and legacy `;`-delimited strings
+ * (including `.;` artifacts from joined sentences).
+ */
+export function normalizeJudgeItems(
+  items: readonly string[] | string | null | undefined,
+): string[] {
+  if (!items) return []
+  const rawList = Array.isArray(items) ? items : [items]
+  const out: string[] = []
+  for (const entry of rawList) {
+    if (typeof entry !== 'string') continue
+    const parts = entry
+      .split(/\s*;+\s*/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0)
+    out.push(...parts)
+  }
+  return out
+}
+
+/**
+ * Builds a structured Refine prompt combining optional user instructions
+ * with selected AI Review suggestions.
+ */
+export function buildJudgeRefineMessage(
+  selectedFixes: readonly string[],
+  userMessage?: string,
+): string {
+  const cleanFixes = selectedFixes.map((s) => s.trim()).filter(Boolean)
+  const trimmedUser = userMessage?.trim() ?? ''
+  if (cleanFixes.length === 0) return trimmedUser
+
+  const bullets = cleanFixes.map((fix, i) => `${i + 1}. ${fix}`).join('\n')
+  const critiqueBlock = `Apply these AI Review suggestions while preserving the song's voice, structure, and what already works:\n${bullets}`
+  return trimmedUser ? `${trimmedUser}\n\n${critiqueBlock}` : critiqueBlock
+}
+
 export function formatJudgeDisplayNotes(result: LlmJudgeSummary): string {
   const pct = result.maxScore === 0 ? 0 : Math.round((result.score / result.maxScore) * 100)
   const lines = [`AI Review ${pct}%`, result.summary]
-  if (result.strengths.length > 0) {
-    lines.push(`Strengths: ${result.strengths.join('; ')}`)
+  const strengths = normalizeJudgeItems(result.strengths)
+  const fixes = normalizeJudgeItems(result.fixes)
+  if (strengths.length > 0) {
+    lines.push('Strengths:')
+    for (const s of strengths) lines.push(`- ${s}`)
   }
-  if (result.fixes.length > 0) {
-    lines.push(`Suggestions: ${result.fixes.join('; ')}`)
+  if (fixes.length > 0) {
+    lines.push('Suggestions:')
+    for (const f of fixes) lines.push(`- ${f}`)
   }
   return lines.join('\n').trim()
 }
@@ -81,8 +124,8 @@ ${result.lyrics}`,
         score: Number.isFinite(score) ? score : 0,
         maxScore: Number.isFinite(maxScore) && maxScore > 0 ? maxScore : 100,
         summary: summaryText,
-        strengths: stringList(map.strengths),
-        fixes: stringList(map.fixes),
+        strengths: normalizeJudgeItems(stringList(map.strengths)),
+        fixes: normalizeJudgeItems(stringList(map.fixes)),
         ranAt,
       })
     } catch {

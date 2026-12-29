@@ -4,7 +4,7 @@
 >
 > **Agent guide:** [`AGENTS.md`](AGENTS.md) · **User guide:** [`README.md`](README.md)
 >
-> **Last updated:** 2026-12-28 · **Phase:** Session Simplification & Review-Sheet Overhaul · **Tests:** 93
+> **Last updated:** 2026-12-28 · **Phase:** AI Review → Refine Pipeline · **Tests:** 96
 
 ---
 
@@ -42,7 +42,7 @@ Tagline/
 │   └── index.test.ts           # Worker unit tests (10 tests)
 └── src/
     ├── main.tsx · App.tsx · index.css # Install capture, single-shell nav, keyboard shortcuts, ErrorBoundary & PWA polish
-    ├── App.test.tsx            # Studio shell, Settings Hub, Vibe Vault, Songwriting->Rescue handoff, 2-tab Session, Review Sheet & Versions popover tests (10 tests)
+    ├── App.test.tsx            # Studio shell, Settings Hub, Vibe Vault, Songwriting->Rescue handoff, 2-tab Session, Review Sheet, AI Review->Refine & Versions popover tests (13 tests)
     ├── themeContrast.test.ts   # WCAG AA (>= 4.5:1) contrast checks for src/index.css tokens (10 tests)
     ├── test/setup.ts           # fake-indexeddb + @testing-library/jest-dom
     ├── types/
@@ -75,7 +75,7 @@ Tagline/
     │   ├── diffService.ts      # LCS line diff, unified formatter, section tag extraction & revertSection
     │   ├── versionHistory.ts   # SongVersion snapshot helpers (cap 20, dedupe/prune Restored: chains, delete & keep-current-only)
     │   ├── diffAndVersions.test.ts
-    │   ├── llmJudge.ts         # Unified AI Review rubric call (rhyme feel/flow, clichés, hook strength, suggestions)
+    │   ├── llmJudge.ts         # Unified AI Review rubric call, legacy `;`-split item normalizer & structured Refine prompt builder
     │   ├── lyricPipeline.ts    # Generate & Lyric Rescue multi-pass pipeline, Split-Model, streaming, cancel/resume, A/B, Refine, Chat
     │   ├── lyricPipeline.test.ts
     │   ├── rhymeHelper.ts      # Offline perfect/slant rhyme & syllable-grouped synonym helper
@@ -95,11 +95,11 @@ Tagline/
     │   ├── BrowseModelsSheet.tsx    # Searchable, filterable model picker with favorites & runtime stats
     │   ├── CreditsSheet.tsx         # USD/NANO balances & subscription usage bars
     │   ├── ErrorBoundary.tsx        # App-level and route/tab-level error boundaries with Try again / Reload
-    │   ├── EvalPanel.tsx            # Unified collapsible AI Review card (score, summary, strengths, suggestions)
+    │   ├── EvalPanel.tsx            # Unified collapsible AI Review card (bulleted strengths, selectable suggestion checkboxes, Apply selected)
     │   ├── IntakeForms.tsx          # NewSongIntake & RescueIntake forms
     │   ├── PipelineProgressCard.tsx # Throttled live SSE preview, Cancel & Resume from failed pass
     │   ├── PwaUpdateHost.tsx        # Prompt-mode service worker update bridge (`virtual:pwa-register/react`)
-    │   ├── ResultsWorkspace.tsx     # 2-tab Session workspace (Lyrics & Style | Refine Chat), header + More menu, Undo/Redo, Versions popover w/ delete & prune
+    │   ├── ResultsWorkspace.tsx     # 2-tab Session workspace (Lyrics & Style | Refine Chat w/ optional AI Review toggle), Undo/Redo, Versions popover
     │   ├── ReviewChangesSheet.tsx   # Universal Before/After diff modal with Accept / Reject for every AI rewrite
     │   ├── StorageNudge.tsx         # Dismissible navigator.storage.persist() prompt once local data exists
     │   ├── UpdateBanner.tsx         # "Restart now" banner (suppressed while generating or recording)
@@ -161,3 +161,4 @@ Tagline/
 - **Phase 4 ✅ Complete:** **Songwriting Studio** (auto-save drafts, Boneyard scratchpad, quick Suno structure tags, Flow Check, Rhyme Helper, sample-accurate Web Audio API metronome + tap tempo, `MediaRecorder` voice memos stored as local `Blob`s with safe object URL cleanup), PWA polish (`UpdateBanner`, install capture, `StorageNudge`, Error Boundaries, keyboard shortcuts), WCAG AA contrast test suite (`≥ 4.5:1`), and standalone documentation scrub.
 - **UI & Feature-Parity Polish Pass ✅ Complete:** Compact single-row header with amber status dot and mint segmented pill navigation (`New | Rescue | Write | Session`), flat card-free **New Song** (Fraunces heading, inline Inspiration DNA, Vibe Vault sheet, favorite-pinned Genre & multi-select Mood picker) and **Lyric Rescue** (amber toggle switches), **Songwriting Studio** (2-row pill toolbar with modal sheets, compact Metronome card with time signature & stepper, single-row scrollable tags, inline Flow check bar, and Lyric Rescue handoff with BPM), two-level **Settings Hub** + dedicated `/settings/api` **API & connection** screen, and compact **History** cards with `PromptEval` scores.
 - **Session Simplification & Review-Sheet Overhaul ✅ Complete:** Simplified both `New` and `Rescue` sessions to 2 tabs (`Lyrics & Style | Refine Chat`), moved secondary actions (`Export .tagline.json`, `Save vibe`, mode-aware `Regenerate`/`Re-rescue` & `Edit as new idea`/`Edit rescue paste`, Tags, Pass notes) into a compact `⋯ More` menu, removed unused UI (`Share Suno Pack`, `A/B test`, `Lines & Locks`, `Diff` tab, `Suno feedback notes`, `Takes & Links`, `PromptEval` checklist UI), replaced the split judge UI with a unified collapsible **AI Review** (`llmJudge.ts` focused on qualitative craft), introduced universal **Accept / Reject** `ReviewChangesSheet.tsx` for every AI mutation, fixed `0–X syl` ad-lib-only section spreads in `syllableAnalyzer.ts`, added automatic `Restored:` chain deduplication on Dexie load/save and `.tagline.json` import, and replaced the native `<select>` with an interactive **`Versions (N)`** popover supporting per-version delete and `Keep current only`.
+- **AI Review → Refine Pipeline ✅ Complete:** Added `normalizeJudgeItems` & `buildJudgeRefineMessage` in `llmJudge.ts` (cleanly splitting both structured arrays and legacy `;`-delimited review strings, and formatting bulleted display notes instead of `; `-joined walls of text), updated `EvalPanel.tsx` to render individual bulleted Strengths, selectable Suggestion checkboxes with a `Select all / None` toggle (all checked by default when a new review runs), and an **`Apply selected (N)`** button next to `Re-run AI Review`, and added an optional **`Include AI Review (N selected)`** toggle chip in `Refine Chat` (`ResultsWorkspace.tsx`) that injects checked suggestions alongside user instructions (or sends with an empty box) while keeping manual free-text refining untouched and routing every proposed change through the **Accept / Reject `ReviewChangesSheet`**.

@@ -377,7 +377,7 @@ I rise above the fire to survive`
     })
 
     expect(res.label).toBe('AI Review 86%')
-    expect(res.toDisplayNotes()).toContain('Strengths: Tight verse meter; Clear chorus hook')
-    expect(res.toDisplayNotes()).toContain('Suggestions: Trim bridge by one line')
+    expect(res.toDisplayNotes()).toContain('Strengths:\n- Tight verse meter\n- Clear chorus hook')
+    expect(res.toDisplayNotes()).toContain('Suggestions:\n- Trim bridge by one line')
   })
 })

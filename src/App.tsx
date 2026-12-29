@@ -578,7 +578,10 @@ export default function App() {
     setActiveTab('rescue')
   }
 
-  async function handleSendChat(message: string): Promise<string> {
+  async function handleSendChat(
+    message: string,
+    label = 'Refine Chat rewrite',
+  ): Promise<string> {
     if (!activeSession) return ''
     setBusyAction('chat')
     setErrorMsg(null)
@@ -590,7 +593,7 @@ export default function App() {
       if (proposedResult) {
         setPendingChange({
           id: `chg_${Date.now()}`,
-          label: 'Refine Chat rewrite',
+          label,
           source: 'refine',
           baseResult: activeSession.result,
           proposedResult,
