@@ -1,12 +1,18 @@
 import { getSettings, resolveFastModel } from '@/db/taglineDb'
 import { SystemPrompts } from '@/prompts/systemPrompts'
+import {
+  detectOverlongLines,
+  formatCadenceBudgetBlock,
+  formatOverlongLinesForPrompt,
+  resolveCadenceBudget,
+} from '@/services/cadenceBudget'
 import { NanoGptClient, extractJsonObject } from '@/services/nanogptClient'
 import {
   formatVoiceAndRealDetailsBlock,
   stripMarkdownFences,
 } from '@/services/lyricPipeline'
 import { sanitizeExcludeStyles } from '@/services/sunoLimits'
-import type { VoiceRegister } from '@/types/tagline'
+import type { InspirationDna, VoiceRegister } from '@/types/tagline'
 
 export type WandFieldMode = 'title' | 'style' | 'exclude' | 'lyrics' | 'idea'
 
@@ -19,8 +25,10 @@ export interface FieldWandContext {
   realDetails?: string
   voiceRegister?: VoiceRegister
   genreLabel?: string
+  styleSeed?: string
   moods?: readonly string[]
   targetBpm?: number | null
+  inspiration?: InspirationDna | null
   referenceVibes?: string
   constraints?: string
 }
@@ -188,6 +196,29 @@ export function buildFieldWandUserPrompt(params: {
   }
   if (field !== 'lyrics' && context.lyrics?.trim()) {
     lines.push(`CURRENT LYRICS:\n${context.lyrics.trim().slice(0, 3200)}`)
+  }
+  if (field === 'lyrics') {
+    const activeStyle = context.stylePrompt?.trim() || ''
+    const cadenceBudget = resolveCadenceBudget({
+      targetBpm: context.targetBpm,
+      inspiration: context.inspiration,
+      referenceVibes: context.referenceVibes,
+      stylePrompt: activeStyle,
+      genreLabel: context.genreLabel,
+      styleSeed: context.styleSeed,
+      moods: context.moods,
+    })
+    const cadenceBlock = formatCadenceBudgetBlock(cadenceBudget, activeStyle)
+    if (cadenceBlock) {
+      lines.push(cadenceBlock)
+    }
+    const overlongBlock = formatOverlongLinesForPrompt(
+      detectOverlongLines(currentValue, cadenceBudget),
+      cadenceBudget,
+    )
+    if (overlongBlock) {
+      lines.push(overlongBlock)
+    }
   }
 
   return lines.join('\n\n')

@@ -846,6 +846,7 @@ export default function App() {
     try {
       const judged = await judge.judge({
         result: activeSession.result,
+        idea: activeSession.idea,
       })
       const MAX_REVIEW_HISTORY = 10
       const now = new Date().toISOString()
@@ -1051,6 +1052,12 @@ export default function App() {
         message,
         voiceRegister: activeSession.idea.voiceRegister,
         realDetails: activeSession.idea.realDetails,
+        targetBpm: activeSession.idea.targetBpm,
+        inspiration: activeSession.idea.inspiration,
+        referenceVibes: activeSession.idea.referenceVibes,
+        genreLabel: activeSession.idea.genre?.label,
+        styleSeed: activeSession.idea.genre?.styleSeed,
+        moods: activeSession.idea.moods,
       })
       if (proposedResult) {
         setPendingChange({
@@ -1108,6 +1115,12 @@ export default function App() {
         message,
         voiceRegister: activeSession.idea.voiceRegister,
         realDetails: activeSession.idea.realDetails,
+        targetBpm: activeSession.idea.targetBpm,
+        inspiration: activeSession.idea.inspiration,
+        referenceVibes: activeSession.idea.referenceVibes,
+        genreLabel: activeSession.idea.genre?.label,
+        styleSeed: activeSession.idea.genre?.styleSeed,
+        moods: activeSession.idea.moods,
       })
       const baseProposed = proposedResult ?? activeSession.result
       const merged: GenerationResult = {

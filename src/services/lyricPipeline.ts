@@ -2,6 +2,15 @@ import { getVoiceRegisterOption, normalizeVoiceRegister } from '@/data/voiceRegi
 import { getSettings, resolveFastModel } from '@/db/taglineDb'
 import { SystemPrompts } from '@/prompts/systemPrompts'
 import {
+  detectOverlongLines,
+  formatCadenceBudgetBlock,
+  formatOverlongLinesForPrompt,
+  resolveCadenceBudget,
+  resolveCadenceBudgetForIdea,
+  resolveCadenceBudgetForRescue,
+  type CadenceBudget,
+} from '@/services/cadenceBudget'
+import {
   ClicheDetector,
   formatLocalCraftFlagsForPrompt,
 } from '@/services/clicheDetector'
@@ -337,6 +346,11 @@ export function formatIdeaPromptBlock(idea: SongIdea): string {
   if (idea.constraints?.trim()) {
     lines.push(`\nCONSTRAINTS: ${idea.constraints.trim()}`)
   }
+  const cadenceBudget = resolveCadenceBudgetForIdea(idea)
+  const cadenceBlock = formatCadenceBudgetBlock(cadenceBudget)
+  if (cadenceBlock) {
+    lines.push(`\n${cadenceBlock}`)
+  }
   const dna = idea.inspiration
   if (dna) {
     const borrow = resolveDnaBorrow(dna)
@@ -427,6 +441,9 @@ export function formatRescuePromptBlock(input: LyricRescueInput): string {
   lines.push(constraintsPromptBlock(input))
   if (input.stylePrompt?.trim()) lines.push(`ORIGINAL STYLE:\n${input.stylePrompt.trim()}`)
   if (input.excludeStyles?.trim()) lines.push(`ORIGINAL EXCLUDE:\n${input.excludeStyles.trim()}`)
+  const rescueCadence = resolveCadenceBudgetForRescue(input)
+  const rescueCadenceBlock = formatCadenceBudgetBlock(rescueCadence)
+  if (rescueCadenceBlock) lines.push(rescueCadenceBlock)
   lines.push(`ORIGINAL LYRICS TO RESCUE:\n${input.lyrics.trim()}`)
   return lines.join('\n\n')
 }
@@ -841,6 +858,9 @@ export class LyricPipeline {
     }
 
     const ideaBlock = formatIdeaPromptBlock(workingIdea)
+    const cadenceBudget = resolveCadenceBudgetForIdea(workingIdea)
+    const cadenceBlock = formatCadenceBudgetBlock(cadenceBudget)
+    const cadenceSuffix = cadenceBlock ? `\n\n${cadenceBlock}` : ''
     let genreSeed = workingIdea.genre?.styleSeed ?? ''
     const excludeSeed = workingIdea.genre?.excludeSeed ?? ''
     const dna = workingIdea.inspiration
@@ -936,10 +956,13 @@ export class LyricPipeline {
       const lockSuffix = locksBlock.length === 0 ? '' : `\n\n${locksBlock}`
       const detectorFlags = formatLocalCraftFlagsForPrompt(lyrics, workingIdea.realDetails)
       const detectorSuffix = detectorFlags ? `\n\n${detectorFlags}` : ''
+      const overlongHits = detectOverlongLines(lyrics, cadenceBudget)
+      const overlongBlock = formatOverlongLinesForPrompt(overlongHits, cadenceBudget)
+      const overlongSuffix = overlongBlock ? `\n\n${overlongBlock}` : ''
       lyrics = await runPass({
         index,
         system: SystemPrompts.clicheRewriteSystem(),
-        user: `Rewrite for voice, rhyme, and anti-slop:\n\n${lyrics}${detectorSuffix}${voiceDetailsSuffix}\n\nSCENE BANK:\n${scenesJson}${lockSuffix}`,
+        user: `Rewrite for voice, rhyme, and anti-slop:\n\n${lyrics}${detectorSuffix}${overlongSuffix}${cadenceSuffix}${voiceDetailsSuffix}\n\nSCENE BANK:\n${scenesJson}${lockSuffix}`,
         temperature: 0.75,
         model: resolvedPrimary,
         stripFences: true,
@@ -972,10 +995,13 @@ export class LyricPipeline {
       const lockSuffix = locksBlock.length === 0 ? '' : `\n\n${locksBlock}`
       const detectorFlags = formatLocalCraftFlagsForPrompt(lyrics, workingIdea.realDetails)
       const detectorSuffix = detectorFlags ? `\n\n${detectorFlags}` : ''
+      const overlongHits = detectOverlongLines(lyrics, cadenceBudget)
+      const overlongBlock = formatOverlongLinesForPrompt(overlongHits, cadenceBudget)
+      const overlongSuffix = overlongBlock ? `\n\n${overlongBlock}` : ''
       const optimized = await runPass({
         index: optimizeIndex,
         system: SystemPrompts.sunoOptimizeSystem(),
-        user: `Optimize for Suno delivery:${detectorSuffix}${voiceDetailsSuffix}${lockSuffix}\n\n${lyrics}`,
+        user: `Optimize for Suno delivery:${detectorSuffix}${overlongSuffix}${cadenceSuffix}${voiceDetailsSuffix}${lockSuffix}\n\n${lyrics}`,
         temperature: 0.5,
         model: resolvedPrimary,
       })
@@ -1162,6 +1188,9 @@ ${lyrics}`,
     const block = formatRescuePromptBlock(input)
     const constraints = constraintsPromptBlock(input)
     const constraintLabels = activeRescueConstraintLabels(input)
+    const rescueCadence = resolveCadenceBudgetForRescue(input)
+    const rescueCadenceBlock = formatCadenceBudgetBlock(rescueCadence)
+    const rescueCadenceSection = rescueCadenceBlock ? `\n${rescueCadenceBlock}\n` : ''
     artifacts.rescue_constraints = constraints
     artifacts.rescue_constraint_labels = constraintLabels.join(' · ')
     let index = 0
@@ -1234,13 +1263,16 @@ Rewrite the full lyrics now.`,
       const lockSection = locksBlock.length === 0 ? '' : `\n${locksBlock}\n`
       const detectorFlags = formatLocalCraftFlagsForPrompt(lyrics)
       const detectorSection = detectorFlags ? `\n${detectorFlags}\n` : ''
+      const overlongHits = detectOverlongLines(lyrics, rescueCadence)
+      const overlongBlock = formatOverlongLinesForPrompt(overlongHits, rescueCadence)
+      const overlongSection = overlongBlock ? `\n${overlongBlock}\n` : ''
       lyrics = await runPass({
         index,
         system: SystemPrompts.clicheRewriteSystem(),
         user: `Anti-slop polish for a RESCUED song (preserve original song idea + prioritize rescue notes):
 
 ${constraints}
-${lockSection}${detectorSection}
+${rescueCadenceSection}${lockSection}${detectorSection}${overlongSection}
 ORIGINAL SONG IDEA / INTENT: ${input.originalIdea?.trim() || '(none)'}
 RESCUE NOTES / WHAT TO FIX: ${input.creatorNotes?.trim() || '(none)'}
 
@@ -1279,13 +1311,16 @@ ${lyrics}`,
       const lockSection = locksBlock.length === 0 ? '' : `\n${locksBlock}\n`
       const detectorFlags = formatLocalCraftFlagsForPrompt(lyrics)
       const detectorSection = detectorFlags ? `\n${detectorFlags}\n` : ''
+      const overlongHits = detectOverlongLines(lyrics, rescueCadence)
+      const overlongBlock = formatOverlongLinesForPrompt(overlongHits, rescueCadence)
+      const overlongSection = overlongBlock ? `\n${overlongBlock}\n` : ''
       const optimized = await runPass({
         index: optimizeIndex,
         system: SystemPrompts.sunoOptimizeSystem(),
         user: `Optimize rescued lyrics for Suno delivery.
 
 ${constraints}
-${lockSection}${detectorSection}
+${rescueCadenceSection}${lockSection}${detectorSection}${overlongSection}
 LYRICS:
 ${lyrics}`,
         temperature: 0.5,
@@ -1515,6 +1550,9 @@ ${lyrics}`,
     }
 
     const ideaBlock = formatIdeaPromptBlock(idea)
+    const branchCadence = resolveCadenceBudgetForIdea(idea)
+    const branchCadenceBlock = formatCadenceBudgetBlock(branchCadence)
+    const branchCadenceSuffix = branchCadenceBlock ? `\n\n${branchCadenceBlock}` : ''
     const locksBlock = LineLockService.formatLocksPromptBlock(lockedLines)
     const lockSuffix = locksBlock.length === 0 ? '' : `\n\n${locksBlock}`
     const voiceDetailsContext = formatVoiceAndRealDetailsBlock({
@@ -1532,10 +1570,15 @@ ${lyrics}`,
     )
     const draftFlags = formatLocalCraftFlagsForPrompt(lyrics, idea.realDetails)
     const draftFlagsSuffix = draftFlags ? `\n\n${draftFlags}` : ''
+    const draftOverlong = formatOverlongLinesForPrompt(
+      detectOverlongLines(lyrics, branchCadence),
+      branchCadence,
+    )
+    const draftOverlongSuffix = draftOverlong ? `\n\n${draftOverlong}` : ''
     lyrics = await run(
       1,
       SystemPrompts.clicheRewriteSystem(),
-      `Rewrite for voice, rhyme, and anti-slop:\n\n${lyrics}${draftFlagsSuffix}${voiceDetailsSuffix}\n\nSCENE BANK:\n${scenesJson}${lockSuffix}`,
+      `Rewrite for voice, rhyme, and anti-slop:\n\n${lyrics}${draftFlagsSuffix}${draftOverlongSuffix}${branchCadenceSuffix}${voiceDetailsSuffix}\n\nSCENE BANK:\n${scenesJson}${lockSuffix}`,
       0.75,
       true,
     )
@@ -1545,10 +1588,15 @@ ${lyrics}`,
     let notes = ''
     const clicheFlags = formatLocalCraftFlagsForPrompt(lyrics, idea.realDetails)
     const clicheFlagsSuffix = clicheFlags ? `\n\n${clicheFlags}` : ''
+    const clicheOverlong = formatOverlongLinesForPrompt(
+      detectOverlongLines(lyrics, branchCadence),
+      branchCadence,
+    )
+    const clicheOverlongSuffix = clicheOverlong ? `\n\n${clicheOverlong}` : ''
     const optimized = await run(
       2,
       SystemPrompts.sunoOptimizeSystem(),
-      `Optimize for Suno delivery:${clicheFlagsSuffix}${voiceDetailsSuffix}${lockSuffix}\n\n${lyrics}`,
+      `Optimize for Suno delivery:${clicheFlagsSuffix}${clicheOverlongSuffix}${branchCadenceSuffix}${voiceDetailsSuffix}${lockSuffix}\n\n${lyrics}`,
       0.5,
       false,
     )
@@ -1742,6 +1790,13 @@ ${lyrics}`,
     message: string
     voiceRegister?: VoiceRegister
     realDetails?: string
+    cadenceBudget?: CadenceBudget | null
+    targetBpm?: number | null
+    inspiration?: InspirationDna | null
+    referenceVibes?: string
+    genreLabel?: string
+    styleSeed?: string
+    moods?: readonly string[]
     onToken?: TokenCallback
     cancelToken?: PipelineCancellationToken
     model?: string
@@ -1755,9 +1810,28 @@ ${lyrics}`,
       voiceRegister: params.voiceRegister,
       realDetails: params.realDetails,
     })
+    const resolvedCadence =
+      params.cadenceBudget !== undefined
+        ? params.cadenceBudget
+        : resolveCadenceBudget({
+            targetBpm: params.targetBpm,
+            inspiration: params.inspiration,
+            referenceVibes: params.referenceVibes,
+            stylePrompt: params.result.stylePrompt,
+            genreLabel: params.genreLabel,
+            styleSeed: params.styleSeed,
+            moods: params.moods,
+          })
+    const cadenceBlock = formatCadenceBudgetBlock(resolvedCadence, params.result.stylePrompt)
+    const overlongBlock = formatOverlongLinesForPrompt(
+      detectOverlongLines(params.result.lyrics, resolvedCadence),
+      resolvedCadence,
+    )
     const contextParts = [
       params.result.title.trim() ? `TITLE: ${params.result.title.trim()}` : '',
       voiceDetailsBlock,
+      cadenceBlock,
+      overlongBlock,
       `STYLE:\n${params.result.stylePrompt}`,
       params.result.excludeStyles.trim() ? `EXCLUDE:\n${params.result.excludeStyles}` : '',
       `CURRENT LYRICS:\n${params.result.lyrics}`,
@@ -1838,6 +1912,13 @@ ${lyrics}`,
     message: string
     voiceRegister?: VoiceRegister
     realDetails?: string
+    cadenceBudget?: CadenceBudget | null
+    targetBpm?: number | null
+    inspiration?: InspirationDna | null
+    referenceVibes?: string
+    genreLabel?: string
+    styleSeed?: string
+    moods?: readonly string[]
     onToken?: TokenCallback
     cancelToken?: PipelineCancellationToken
     model?: string

@@ -37,7 +37,11 @@ export const SystemPrompts = {
 
 3. METER / SYLLABLES — keep line lengths tight and consistent within each section
    (verse lines within ~±2 syllables of each other; avoid a 3-syllable punchline after a 12-syllable line).
-   Pop/soul/R&B verse ~6–10 syllables; chorus shorter/punchier. Even meter helps Suno lock a groove.
+   When a TEMPO, GROOVE & SYLLABLE BUDGET block is provided, obey its BPM-specific syllable target
+   (e.g., slow ballads <=74 BPM need short ~5–8 syllable breath phrases with open vowels and space
+   for runs/melisma — NEVER cram 12–16 syllable prose onto slow bars; hip-hop/rap/spoken word uses
+   pocket-aware phrasing). Otherwise pop/soul/R&B verse ~6–10 syllables; chorus shorter/punchier.
+   Even meter helps Suno lock a groove.
 
 4. SPOKEN HUMAN VOICE — lock into how this narrator ACTUALLY speaks out loud for the
    selected voice register, genre, reference vibes, and real details. Allow natural
@@ -251,6 +255,7 @@ Honor ACTIVE RESCUE CONSTRAINTS in the user message when present:
 Look for:
 - AI pastiche (kitchen/recovery/bathroom-mirror inventories, boutique nouns, midnight-city stacks)
 - Unrhymed free-verse / talk-singing that won't groove
+- Lines overcrowded for the song's TEMPO, GROOVE & SYLLABLE BUDGET (especially wordy 12–16 syllable lines on slow ballads)
 - Forced workshop rhymes, pad repeats, overlong bridges
 - Vague emotion with no voice or section turns
 - Style/lyric bleed (story in style, etc.) if style is provided
@@ -540,6 +545,7 @@ Kill these patterns hard:
 - Overlong bridges (cut to ≤6 lines)
 - Unrhymed free-verse / spoken-word verses (add end/slant rhyme; even out meter)
 - Every item listed in LOCAL DETECTOR FLAGS IN CURRENT DRAFT when provided
+- Every line listed in OVERLONG LINES FOR TEMPO when provided (trim or split into singable breath phrases without sanitizing raw human voice or altering quoted realDetails anchor lines)
 - Classic + Tier-2 AI cliché families:
 ${this.clicheListForPrompt}
 
@@ -579,6 +585,7 @@ Polish for:
 - Spoken human voice intact for the requested VOICE & PHRASING register — NEVER sanitize
   authentic contractions, colloquialisms, or PROTECTED RAW ANCHORS into textbook English
 - Fix any remaining items listed in LOCAL DETECTOR FLAGS (Tier-2 props or 3+ "I + verb" chains)
+- Respect TEMPO, GROOVE & SYLLABLE BUDGET and trim/split any OVERLONG LINES FOR TEMPO into singable breath phrases (especially on slow ballads) without sanitizing raw human voice or altering quoted realDetails / protected anchor lines
 - Chorus sung lines identical across repeats (2–3× hook repetition + subtle parenthetical
   ad-lib escalation is a strength — do not flatten repeating hooks)
 - End/slant rhyme intact in verses/pre-choruses (fix broken pairs; swap forced-rhyme odd words)
@@ -670,6 +677,7 @@ Evaluate lyrics + style qualitatively on what LLMs judge best:
 CRITICAL RUBRIC GUARDRAILS:
 - DO NOT penalize chorus hook repetition (repeating a strong hook 2–3× with subtle ad-lib/vocal escalation builds real weight in soul, gospel, blues, R&B, country, hip-hop, and rock).
 - DO NOT demand rigid AABB/ABAB perfect rhymes when natural conversational slant rhymes or singable vowel space serve the voice better; never push forced nursery-rhyme couplets.
+- FLAG lines that are overcrowded for the song's TEMPO, GROOVE & SYLLABLE BUDGET (especially 12–16 syllable wordy sentences on slow ballads <=74 BPM that leave no breathing room for vocal runs/melisma). Respect rap/hip-hop/spoken-word pocket-aware phrasing.
 - FLAG 3+ consecutive lines starting with "I " + verb ("I straightened... / I turned... / I held...") and suggest concrete varied openings (timeframes, fragments, "You...", quoted dialogue, present-tense truths).
 - DO NOT suggest swapping one domestic breakup prop for another (e.g., never tell the writer to trade a coffee mug for an empty chair or face-down phone). Suggest replacing props with human history, timeframes, spoken dialogue, consequences, or embarrassingly real behavior.
 - TITLE ANTI-PROP FILTER: Pull title_suggestions from chorus hooks, spoken phrases, or lived tension — NEVER domestic breakup prop titles like "Face-Down Phone", "Screen Door", "Two Cups", "Empty Chair", or "Cold Sheets".
@@ -779,6 +787,7 @@ Output STRICTLY as JSON (no markdown fences):
     return `You are Tagline's targeted lyric rewriter for Suno.
 Apply the user's instruction (or polish flow, spoken human voice, rhyme, and concrete imagery if no instruction is given) while preserving existing section structure tags, hooks, quoted raw lines, and core story intent.
 - Lock into how the narrator actually speaks out loud (respect VOICE & PHRASING and REAL DETAILS when provided; allow authentic contractions, colloquialisms, and fragments; never sanitize raw human speech into polite textbook English).
+- Respect TEMPO, GROOVE & SYLLABLE BUDGET and trim/split any OVERLONG LINES FOR TEMPO into singable breath phrases (especially on slow ballads <=74 BPM) without altering quoted raw anchor lines.
 - Break up any 3+ consecutive "I + verb" diary narration lines with varied openings.
 - Avoid classic clichés, AI pastiche, and Tier-2 breakup props (never swap a cliché for a domestic breakup prop unless user-supplied):
 ${this.clicheListForPrompt}
@@ -820,6 +829,7 @@ Follow all Suno formatting and anti-slop craft rules:
 - Put negatives in excludeStyles.
 - EXCLUDE STYLES MUST BE SONIC-ONLY: only genre, vocal-style, instrumentation, or production/mix descriptors (e.g., EDM, trap, rap, heavy distortion, auto-tune, upbeat pop, country twang, spoken word). NEVER put lyric-craft or content terms in excludeStyles (e.g., "cliché metaphors", "overwrought melodrama", "cliché breakup imagery", "explicit lyrics", "cheesy lyrics") — those belong strictly in the lyrics.
 - Keep lyrics singable with clear structure tags, spoken human voice (honoring VOICE & PHRASING and any PROTECTED RAW ANCHORS / quoted lines verbatim), conversational slant/end rhyme, varied openings (no 3+ "I + verb" chains), groove-respecting repeating hooks, and zero Tier-2 breakup prop swaps.
+- Respect TEMPO, GROOVE & SYLLABLE BUDGET and any OVERLONG LINES FOR TEMPO (leaving breathing room on slow ballads without sanitizing raw human voice).
 - If you propose a new title, also include 3 to 5 punchy, non-cliché, non-prop title_suggestions pulled from hooks, spoken phrases, or lived tension so the user can pick one.
 
 ${this.craftRules}

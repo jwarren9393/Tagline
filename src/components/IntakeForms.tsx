@@ -49,7 +49,15 @@ import {
   getDnaVocalTags,
   resolveDnaBorrow,
 } from '@/services/inspirationDnaService'
-import { RESCUE_MODE_PRESETS, matchRescuePreset } from '@/services/lyricPipeline'
+import {
+  RESCUE_MODE_PRESETS,
+  matchRescuePreset,
+} from '@/services/lyricPipeline'
+import {
+  formatCadenceHintChip,
+  resolveCadenceBudgetForIdea,
+  resolveCadenceBudgetForRescue,
+} from '@/services/cadenceBudget'
 import type {
   InspirationDna,
   InspirationDnaBorrow,
@@ -175,6 +183,11 @@ export function NewSongIntake({
     if (!trimmed) return ''
     return trimmed.split('/').pop() || trimmed
   }, [draftModelId])
+
+  const cadenceHintChip = useMemo(
+    () => formatCadenceHintChip(resolveCadenceBudgetForIdea(idea)),
+    [idea],
+  )
 
   const favGenreSet = useMemo(() => new Set(favoriteGenres), [favoriteGenres])
   const favMoodSet = useMemo(() => new Set(favoriteMoods), [favoriteMoods])
@@ -682,7 +695,7 @@ export function NewSongIntake({
           )}
         </div>
 
-        <div className="space-y-1.5 max-w-[180px]">
+        <div className="space-y-1.5 max-w-[240px]">
           <label htmlFor="new-bpm" className="block text-xs font-medium text-text-muted">
             Target BPM (optional)
           </label>
@@ -700,6 +713,14 @@ export function NewSongIntake({
             placeholder="96"
             className="studio-input"
           />
+          {cadenceHintChip && (
+            <p
+              data-testid="new-cadence-hint"
+              className="text-[11px] font-mono text-mint leading-snug"
+            >
+              {cadenceHintChip}
+            </p>
+          )}
         </div>
 
         <div className="space-y-1.5">
@@ -1214,6 +1235,10 @@ export function RescueIntake({
       .join('\n\n') || undefined
 
   const activePreset = matchRescuePreset(rescue)
+  const rescueCadenceHint = useMemo(
+    () => formatCadenceHintChip(resolveCadenceBudgetForRescue(rescue, idea.targetBpm)),
+    [rescue, idea.targetBpm],
+  )
 
   function updateRescue(patch: Partial<LyricRescueInput>) {
     const nextRescue: LyricRescueInput = { ...rescue, ...patch }
@@ -1486,6 +1511,14 @@ export function RescueIntake({
             onChange={(e) => updateRescue({ stylePrompt: e.target.value })}
             placeholder="indie rock, dry drums, 100 BPM"
           />
+          {rescueCadenceHint && (
+            <p
+              data-testid="rescue-cadence-hint"
+              className="text-[11px] font-mono text-mint leading-snug"
+            >
+              {rescueCadenceHint}
+            </p>
+          )}
         </div>
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2">

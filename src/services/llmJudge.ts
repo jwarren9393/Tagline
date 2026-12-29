@@ -1,7 +1,15 @@
 import { SystemPrompts } from '@/prompts/systemPrompts'
+import {
+  detectOverlongLines,
+  formatCadenceBudgetBlock,
+  formatOverlongLinesForPrompt,
+  resolveCadenceBudget,
+  resolveCadenceBudgetForIdea,
+  type CadenceBudget,
+} from '@/services/cadenceBudget'
 import { normalizeTitleSuggestions } from '@/services/fieldWand'
 import { sanitizeExcludeStyles } from '@/services/sunoLimits'
-import type { GenerationResult, LlmJudgeSummary } from '@/types/tagline'
+import type { GenerationResult, LlmJudgeSummary, SongIdea } from '@/types/tagline'
 import { NanoGptClient, extractJsonObject } from '@/services/nanogptClient'
 
 export interface LlmJudgeResult extends LlmJudgeSummary {
@@ -126,10 +134,28 @@ export class LlmJudge {
 
   async judge(params: {
     result: GenerationResult
+    idea?: SongIdea
+    targetBpm?: number | null
+    cadenceBudget?: CadenceBudget | null
     localEvalLabel?: string
     model?: string
   }): Promise<LlmJudgeResult> {
-    const { result, model } = params
+    const { result, model, idea, targetBpm, cadenceBudget } = params
+    const resolvedCadence =
+      cadenceBudget !== undefined
+        ? cadenceBudget
+        : idea
+          ? resolveCadenceBudgetForIdea(idea, result.stylePrompt)
+          : resolveCadenceBudget({
+              targetBpm,
+              stylePrompt: result.stylePrompt,
+            })
+    const cadenceBlock = formatCadenceBudgetBlock(resolvedCadence, result.stylePrompt)
+    const overlongBlock = formatOverlongLinesForPrompt(
+      detectOverlongLines(result.lyrics, resolvedCadence),
+      resolvedCadence,
+    )
+    const cadenceSection = [cadenceBlock, overlongBlock].filter(Boolean).join('\n\n')
     const raw = await this.client.chat({
       system: SystemPrompts.llmJudgeSystem(),
       user: `TITLE: ${result.title.trim() || '(Untitled)'}
@@ -138,7 +164,7 @@ STYLE:
 ${result.stylePrompt}
 
 EXCLUDE:
-${result.excludeStyles}
+${result.excludeStyles}${cadenceSection ? `\n\n${cadenceSection}` : ''}
 
 LYRICS:
 ${result.lyrics}`,
