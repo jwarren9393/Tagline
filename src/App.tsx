@@ -11,7 +11,7 @@ import {
   type PendingSongChange,
 } from '@/components/ReviewChangesSheet'
 import { StorageNudge } from '@/components/StorageNudge'
-import { getSettings, resolveFastModel, upsertSession } from '@/db/taglineDb'
+import { db, getSettings, resolveFastModel, upsertSession } from '@/db/taglineDb'
 import { ApiConnectionScreen } from '@/screens/ApiConnectionScreen'
 import { SettingsScreen } from '@/screens/SettingsScreen'
 import { HistoryScreen } from '@/screens/HistoryScreen'
@@ -36,6 +36,21 @@ import {
   pushVersionSnapshot,
   selectVersionSnapshot,
 } from '@/services/versionHistory'
+import {
+  clearActiveSessionRef,
+  clearNewIdea,
+  clearRescueIdea,
+  loadActiveSessionRef,
+  loadActiveTab,
+  loadNewIdea,
+  loadRescueIdea,
+  saveActiveSessionId,
+  saveActiveTab,
+  saveBlankSession,
+  saveNewIdea,
+  saveRescueIdea,
+  type StudioTab,
+} from '@/services/workspaceState'
 import type {
   GenerationResult,
   GenerationSession,
@@ -43,8 +58,6 @@ import type {
   SongIdea,
   SongVersion,
 } from '@/types/tagline'
-
-type StudioTab = 'new' | 'rescue' | 'songwriting' | 'session'
 
 function createBlankNewIdea(): SongIdea {
   return {
@@ -121,19 +134,56 @@ function createBlankSession(): GenerationSession {
   }
 }
 
+function loadInitialNewIdea(): SongIdea {
+  const saved = loadNewIdea()
+  if (!saved) return createBlankNewIdea()
+  return {
+    ...createBlankNewIdea(),
+    ...saved,
+    mode: 'generate',
+    moods: Array.isArray(saved.moods) ? saved.moods : [],
+  }
+}
+
+function loadInitialRescueIdea(): SongIdea {
+  const saved = loadRescueIdea()
+  if (!saved) return createBlankRescueIdea()
+  const base = createBlankRescueIdea()
+  return {
+    ...base,
+    ...saved,
+    mode: 'rescue',
+    rescue: {
+      ...base.rescue!,
+      ...(saved.rescue ?? {}),
+    },
+  }
+}
+
 export default function App() {
   const navigate = useNavigate()
   const pipeline = useMemo(() => new LyricPipeline(), [])
   const judge = useMemo(() => new LlmJudge(), [])
   const dnaService = useMemo(() => new InspirationDnaService(), [])
 
-  const [activeTab, setActiveTab] = useState<StudioTab>('new')
+  const initialSessionRef = useMemo(() => loadActiveSessionRef(), [])
+  const initialBlankSession =
+    initialSessionRef?.kind === 'blank' ? initialSessionRef.session : null
+
+  const [activeTab, setActiveTab] = useState<StudioTab>(() => loadActiveTab() ?? 'new')
 
   // Strictly isolated intake states: opening History into Session never clobbers New Song or Rescue.
-  const [newIdea, setNewIdea] = useState<SongIdea>(createBlankNewIdea)
-  const [rescueIdea, setRescueIdea] = useState<SongIdea>(createBlankRescueIdea)
-  const [sessionIdea, setSessionIdea] = useState<SongIdea | null>(null)
-  const [activeSession, setActiveSession] = useState<GenerationSession | null>(null)
+  const [newIdea, setNewIdea] = useState<SongIdea>(loadInitialNewIdea)
+  const [rescueIdea, setRescueIdea] = useState<SongIdea>(loadInitialRescueIdea)
+  const [sessionIdea, setSessionIdea] = useState<SongIdea | null>(
+    () => initialBlankSession?.idea ?? null,
+  )
+  const [activeSession, setActiveSession] = useState<GenerationSession | null>(
+    () => initialBlankSession,
+  )
+
+  const newIdeaMountedRef = useRef(false)
+  const rescueIdeaMountedRef = useRef(false)
 
   // Undo/redo stacks scoped to the active session
   const [undoStack, setUndoStack] = useState<GenerationResult[]>([])
@@ -152,6 +202,82 @@ export default function App() {
   const [editingFromSessionId, setEditingFromSessionId] = useState<string | null>(null)
 
   const cancelRef = useRef<PipelineCancellationToken | null>(null)
+
+  // Persist active tab immediately on switch.
+  useEffect(() => {
+    saveActiveTab(activeTab)
+  }, [activeTab])
+
+  // Persist New Song & Rescue drafts (debounced) without clobbering on initial mount.
+  useEffect(() => {
+    if (!newIdeaMountedRef.current) {
+      newIdeaMountedRef.current = true
+      return
+    }
+    const isEmpty =
+      !newIdea.rawIdea.trim() &&
+      !(newIdea.titleHint ?? '').trim() &&
+      !(newIdea.referenceVibes ?? '').trim() &&
+      !(newIdea.constraints ?? '').trim() &&
+      !newIdea.genreId &&
+      (newIdea.moods?.length ?? 0) === 0 &&
+      !newIdea.targetBpm &&
+      !newIdea.inspiration
+    if (isEmpty) {
+      clearNewIdea()
+    } else {
+      saveNewIdea(newIdea)
+    }
+  }, [newIdea])
+
+  useEffect(() => {
+    if (!rescueIdeaMountedRef.current) {
+      rescueIdeaMountedRef.current = true
+      return
+    }
+    const r = rescueIdea.rescue
+    const isEmpty =
+      !rescueIdea.rawIdea.trim() &&
+      !(r?.title ?? '').trim() &&
+      !(r?.lyrics ?? '').trim() &&
+      !(r?.stylePrompt ?? '').trim() &&
+      !(r?.excludeStyles ?? '').trim() &&
+      !(r?.originalIdea ?? '').trim() &&
+      !(r?.creatorNotes ?? '').trim()
+    if (isEmpty) {
+      clearRescueIdea()
+    } else {
+      saveRescueIdea(rescueIdea)
+    }
+  }, [rescueIdea])
+
+  // Hydrate saved activeSessionId from Dexie on startup; fall back cleanly if deleted.
+  useEffect(() => {
+    if (initialSessionRef?.kind !== 'saved') return
+    let active = true
+    void (async () => {
+      try {
+        const stored = await db.sessions.get(initialSessionRef.sessionId)
+        if (!active) return
+        if (!stored) {
+          clearActiveSessionRef()
+          return
+        }
+        const rawVersions = stored.versions ?? []
+        const cleanedVersions = dedupeVersions(rawVersions)
+        const normalized = didVersionsChange(rawVersions, cleanedVersions)
+          ? { ...stored, versions: cleanedVersions }
+          : stored
+        setSessionIdea(normalized.idea)
+        setActiveSession(normalized)
+      } catch {
+        if (active) clearActiveSessionRef()
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [initialSessionRef])
 
   // Desktop keyboard shortcuts: Alt+1..4 switches tabs, "m" toggles metronome in Songwriting.
   useEffect(() => {
@@ -195,6 +321,7 @@ export default function App() {
   const persistSession = useCallback(async (session: GenerationSession) => {
     try {
       await upsertSession(session)
+      saveActiveSessionId(session.id)
     } catch {
       // keep UI responsive even if storage quota is tight
     }
@@ -222,6 +349,7 @@ export default function App() {
     setPendingChange(null)
     setEditingFromSessionId(null)
     setErrorMsg(null)
+    clearActiveSessionRef()
     setActiveTab('session')
   }
 
@@ -411,6 +539,7 @@ export default function App() {
     }
     setSessionIdea(normalizedSession.idea)
     setActiveSession(normalizedSession)
+    saveActiveSessionId(normalizedSession.id)
     setUndoStack([])
     setRedoStack([])
     setPasses([])
@@ -470,7 +599,10 @@ export default function App() {
     }
     setActiveSession(updated)
     if (hasSessionContent(updated.result) || (updated.versions?.length ?? 0) > 0) {
+      saveBlankSession(updated)
       void persistSession(updated)
+    } else if (updated.idea.isDirectPaste) {
+      clearActiveSessionRef()
     }
   }
 
@@ -648,7 +780,10 @@ export default function App() {
     }
     setActiveSession(updated)
     if (hasSessionContent(updated.result) || (updated.versions?.length ?? 0) > 0) {
+      saveBlankSession(updated)
       void persistSession(updated)
+    } else if (updated.idea.isDirectPaste) {
+      clearActiveSessionRef()
     }
   }
 
@@ -930,7 +1065,10 @@ export default function App() {
             <NewSongIntake
               idea={newIdea}
               onChange={setNewIdea}
-              onReset={() => setNewIdea(createBlankNewIdea())}
+              onReset={() => {
+                clearNewIdea()
+                setNewIdea(createBlankNewIdea())
+              }}
               running={running}
               onProposeChange={setPendingChange}
               onSubmit={() => void runPipeline({ mode: 'generate', idea: newIdea })}

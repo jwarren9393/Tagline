@@ -26,6 +26,7 @@ import {
 
 describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
   beforeEach(async () => {
+    localStorage.clear()
     await Promise.all([
       db.sessions.clear(),
       db.vibeVault.clear(),

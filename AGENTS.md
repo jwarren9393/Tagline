@@ -8,7 +8,7 @@ Living document for AI agents working on this repository. **Update `AGENTS.md`, 
 
 - **Stack:** React 19, TypeScript, Vite, Tailwind CSS v4 (`@tailwindcss/vite`), `vite-plugin-pwa` (prompt-mode updates), Dexie (IndexedDB), React Router, Vitest + Testing Library + `fake-indexeddb`, `oxlint`.
 - **Hosting & API:** Single Cloudflare Worker (`wrangler.toml`, `worker/index.ts`) serving both the built SPA static assets (`./dist/`) and Worker-first `/api/*` endpoints (`/api/health`, `/api/rhymes`, `/api/dna/*`, `/api/nanogpt/*`).
-- **Persistence:** Local-first IndexedDB (`tagline_pwa`) + portable `.tagline.json` export/import & universal backup. **No cloud sync.**
+- **Persistence:** Local-first IndexedDB (`tagline_pwa`) + versioned `localStorage` workspace restoration (`src/services/workspaceState.ts`) + portable `.tagline.json` export/import & universal backup. **No cloud sync.**
 
 ## Repository rules
 
@@ -55,6 +55,7 @@ Living document for AI agents working on this repository. **Update `AGENTS.md`, 
 | Split Rescue Intent Fields | Split overloaded Rescue intent box into `Original song idea / intent` (`originalIdea`) and `Rescue notes / what to fix` (`creatorNotes` with starter chips), wired both labeled sections into `formatRescuePromptBlock` & Rescue passes | ✅ Complete |
 | Collapsible Sections, `New` Tab Layout & Inspiration DNA Polish | Added accessible `CollapsibleSection` (open by default) to Session (`Lyrics`, `Style Prompt`, `Exclude Styles`), Rescue (`Rescue controls`, `Original lyrics`), and New (`Inspiration DNA`); moved `Generate` to compact top-right amber square icon button; reordered `Genre template`/`Mood`/`Target BPM` above `Inspiration DNA`; added plain-English DNA subtitle, preview card w/ phrasing note, one-tap `Use BPM`, and `Clear DNA`; removed static `Inspiration DNA` card from Settings | ✅ Complete |
 | Deep Inspiration DNA, Artist-Safe Style Wands & Musical Terms Glossary | Upgraded Inspiration DNA to a strictly name-free 3-layer blueprint (`vocalTags`, `soundGrooveTags`, `cadenceNotes`) w/ hard sanitization guardrail, 4 "Borrow what?" toggle chips filtering `lyricPipeline.ts`, `Save to Vibe Vault`, and tap-to-define DNA tag popovers; updated `style` wand prompt to translate artist references into name-free Suno-safe tags; added 91-term local-first `GlossarySheet` + `glossaryService` w/ `Explain deeper with AI`, zero-hit AI fallback, `+ Add`, and session cache across all 4 tabs | ✅ Complete |
+| Persistent Workspace State & Live PWA Update Check | `PwaUpdateHost.tsx` captures `ServiceWorkerRegistration` and auto-checks on `visibilitychange`/`focus`/`online`/60s visible interval (15s cooldown) + manual `Check for updates` in Settings; `workspaceState.ts` persists active tab, `newIdea`, `rescueIdea`, saved/blank `Session` ref, and active `Write` draft ID w/ debounce & `hidden`/`pagehide` flush | ✅ Complete |
 
 ## Commands
 

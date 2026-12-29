@@ -63,6 +63,10 @@ import {
   saveVoiceMemo,
   selectSupportedAudioMimeType,
 } from '@/services/voiceMemoService'
+import {
+  loadActiveDraftId,
+  saveActiveDraftId,
+} from '@/services/workspaceState'
 import type { SongwritingDraft, VoiceMemoRecord } from '@/types/tagline'
 
 export interface SongwritingScreenProps {
@@ -158,6 +162,7 @@ export function SongwritingScreen({
 
   const lyricsRef = useRef<HTMLTextAreaElement | null>(null)
   const saveTimerRef = useRef<number | null>(null)
+  const pendingDraftRef = useRef<SongwritingDraft | null>(null)
   const lastToggleSignalRef = useRef(metronomeToggleSignal)
 
   const revokeAllMemoUrls = useCallback(() => {
@@ -196,13 +201,19 @@ export function SongwritingScreen({
       if (!active) return
       if (existing.length > 0) {
         setDrafts(existing)
-        setActiveDraft(existing[0])
-        await loadMemos(existing[0].id)
+        const savedDraftId = loadActiveDraftId()
+        const initialDraft =
+          (savedDraftId ? existing.find((d) => d.id === savedDraftId) : undefined) ??
+          existing[0]
+        setActiveDraft(initialDraft)
+        saveActiveDraftId(initialDraft.id)
+        await loadMemos(initialDraft.id)
       } else {
         const fresh = await saveDraft(createBlankDraft())
         if (!active) return
         setDrafts([fresh])
         setActiveDraft(fresh)
+        saveActiveDraftId(fresh.id)
         setMemos([])
       }
       setLoading(false)
@@ -216,6 +227,11 @@ export function SongwritingScreen({
     return () => {
       active = false
       if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current)
+      if (pendingDraftRef.current) {
+        const draftToFlush = pendingDraftRef.current
+        pendingDraftRef.current = null
+        void saveDraft(draftToFlush)
+      }
       if (recordTimerRef.current !== null) window.clearInterval(recordTimerRef.current)
       if (recorderRef.current && recorderRef.current.state !== 'inactive') {
         recorderRef.current.stop()
@@ -229,12 +245,17 @@ export function SongwritingScreen({
 
   const scheduleAutoSave = useCallback((draft: SongwritingDraft) => {
     setSaveState('saving')
+    pendingDraftRef.current = draft
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current)
     }
     saveTimerRef.current = window.setTimeout(() => {
+      const toSave = pendingDraftRef.current
+      pendingDraftRef.current = null
+      saveTimerRef.current = null
+      if (!toSave) return
       void (async () => {
-        const saved = await saveDraft(draft)
+        const saved = await saveDraft(toSave)
         setDrafts((prev) => {
           const rest = prev.filter((d) => d.id !== saved.id)
           return [saved, ...rest]
@@ -242,6 +263,28 @@ export function SongwritingScreen({
         setSaveState('saved')
       })()
     }, 350)
+  }, [])
+
+  useEffect(() => {
+    const flushDraft = () => {
+      if (!pendingDraftRef.current) return
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current)
+        saveTimerRef.current = null
+      }
+      const toSave = pendingDraftRef.current
+      pendingDraftRef.current = null
+      void saveDraft(toSave)
+    }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushDraft()
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    window.addEventListener('pagehide', flushDraft)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      window.removeEventListener('pagehide', flushDraft)
+    }
   }, [])
 
   const updateActiveDraft = useCallback(
@@ -313,6 +356,7 @@ export function SongwritingScreen({
     const fresh = await saveDraft(createBlankDraft())
     setDrafts((prev) => [fresh, ...prev])
     setActiveDraft(fresh)
+    saveActiveDraftId(fresh.id)
     setSaveState('saved')
     await loadMemos(fresh.id)
     setOpenSheet(null)
@@ -322,6 +366,7 @@ export function SongwritingScreen({
     const target = drafts.find((d) => d.id === draftId)
     if (!target) return
     setActiveDraft(target)
+    saveActiveDraftId(target.id)
     engineRef.current?.setBpm(clampBpm(target.bpm ?? DEFAULT_BPM))
     const sig: TimeSignature =
       target.timeSignature === '3/4' || target.timeSignature === '6/8'
@@ -343,11 +388,13 @@ export function SongwritingScreen({
       if (remaining.length > 0) {
         setDrafts(remaining)
         setActiveDraft(remaining[0])
+        saveActiveDraftId(remaining[0].id)
         await loadMemos(remaining[0].id)
       } else {
         const fresh = await saveDraft(createBlankDraft())
         setDrafts([fresh])
         setActiveDraft(fresh)
+        saveActiveDraftId(fresh.id)
         setMemos([])
       }
     } else {

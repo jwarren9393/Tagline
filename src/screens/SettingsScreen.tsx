@@ -6,6 +6,7 @@ import {
   Cpu,
   Download,
   HardDrive,
+  RefreshCw,
   Smartphone,
   Upload,
 } from 'lucide-react'
@@ -15,6 +16,7 @@ import {
   importUniversalBackupIntoDb,
   parseUniversalBackup,
 } from '@/backup/exportService'
+import { checkForAppUpdate, subscribePwaUpdateReady } from '@/components/PwaUpdateHost'
 import { MAX_SESSIONS, db, getApiKey, getSettings } from '@/db/taglineDb'
 import { promptInstall, subscribeInstallPrompt } from '@/services/installPrompt'
 import { DEFAULT_APP_SETTINGS, type AppSettings } from '@/types/tagline'
@@ -32,6 +34,9 @@ export function SettingsScreen() {
   const [status, setStatus] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
   const [stats, setStats] = useState<DbStats>({ sessions: 0, vibes: 0, drafts: 0, voiceMemos: 0 })
   const [canInstall, setCanInstall] = useState(false)
+  const [updateCheckState, setUpdateCheckState] = useState<
+    'idle' | 'checking' | 'up-to-date' | 'update-ready' | 'unavailable'
+  >('idle')
   const [isStandalone] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia('(display-mode: standalone)').matches
@@ -52,6 +57,20 @@ export function SettingsScreen() {
   useEffect(() => {
     return subscribeInstallPrompt(setCanInstall)
   }, [])
+
+  useEffect(() => {
+    return subscribePwaUpdateReady((ready) => {
+      if (ready) {
+        setUpdateCheckState('update-ready')
+      }
+    })
+  }, [])
+
+  const handleCheckForUpdates = async (): Promise<void> => {
+    setUpdateCheckState('checking')
+    const outcome = await checkForAppUpdate({ force: true })
+    setUpdateCheckState(outcome)
+  }
 
   useEffect(() => {
     let active = true
@@ -266,6 +285,42 @@ export function SettingsScreen() {
                 <p className="font-mono text-sm font-semibold text-text">{stats.voiceMemos}</p>
                 <p className="text-[10px] text-text-muted">Memos</p>
               </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-line/60">
+              <button
+                type="button"
+                disabled={updateCheckState === 'checking'}
+                onClick={() => void handleCheckForUpdates()}
+                className="studio-btn-outline text-xs py-1.5 px-3"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${
+                    updateCheckState === 'checking' ? 'animate-spin text-amber' : 'text-mint'
+                  }`}
+                />
+                Check for updates
+              </button>
+              {updateCheckState !== 'idle' && (
+                <span
+                  role="status"
+                  className={`text-xs ${
+                    updateCheckState === 'update-ready'
+                      ? 'text-amber font-medium'
+                      : updateCheckState === 'up-to-date'
+                        ? 'text-mint'
+                        : 'text-text-muted'
+                  }`}
+                >
+                  {updateCheckState === 'checking'
+                    ? 'Checking...'
+                    : updateCheckState === 'update-ready'
+                      ? 'Update ready'
+                      : updateCheckState === 'up-to-date'
+                        ? 'Up to date'
+                        : 'Updates unavailable'}
+                </span>
+              )}
             </div>
           </section>
         </div>
