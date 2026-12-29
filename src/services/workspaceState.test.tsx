@@ -132,8 +132,9 @@ describe('workspaceState persistence & App restoration', () => {
     await user.click(screen.getByRole('button', { name: 'New' }))
     expect(screen.getByLabelText('Song idea')).toHaveValue('Late night diner coffee')
 
-    // Clear wipes saved New Song draft
-    await user.click(screen.getByRole('button', { name: 'Clear' }))
+    // Clear all wipes saved New Song draft (inline confirmation)
+    await user.click(screen.getByRole('button', { name: 'Clear all' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm clear' }))
     expect(screen.getByLabelText('Song idea')).toHaveValue('')
     flushPendingWorkspaceWrites()
     second.unmount()
@@ -318,8 +319,9 @@ describe('workspaceState persistence & App restoration', () => {
       screen.getByRole('radio', { name: 'Southern / soulful / colloquial' }),
     ).toHaveAttribute('aria-checked', 'true')
 
-    // Clear resets both realDetails and voiceRegister back to defaults
-    await user.click(screen.getByRole('button', { name: 'Clear' }))
+    // Clear all resets both realDetails and voiceRegister back to defaults
+    await user.click(screen.getByRole('button', { name: 'Clear all' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm clear' }))
     expect(screen.getByLabelText('Real details / lines to weave in (optional)')).toHaveValue('')
     expect(
       screen.getByRole('radio', { name: 'Auto (match genre)' }),
@@ -389,5 +391,265 @@ describe('workspaceState persistence & App restoration', () => {
     expect(
       screen.getByRole('radio', { name: 'Plainspoken storyteller' }),
     ).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('Clear all resets every New field & Inspiration DNA and detaches active Session while preserving it in History', async () => {
+    const user = userEvent.setup()
+    const now = new Date().toISOString()
+    const saved: GenerationSession = {
+      id: 'sess_keep_safe_1',
+      createdAt: now,
+      updatedAt: now,
+      idea: {
+        rawIdea: 'Rain on tin roof',
+        mode: 'generate',
+      },
+      result: {
+        title: 'Tin Roof Rain',
+        lyrics: '[Verse 1]\nListening to the storm',
+        stylePrompt: 'folk, dry acoustic',
+        excludeStyles: 'metal',
+      },
+      evalSummary: null,
+      versions: [],
+      pinned: false,
+      tags: [],
+    }
+    await upsertSession(saved)
+    saveActiveTab('new')
+    saveActiveSessionId(saved.id)
+    saveNewIdea(
+      {
+        rawIdea: 'Late night diner',
+        realDetails: 'Two booths by the register',
+        titleHint: 'Neon Booth',
+        referenceVibes: 'warm tape saturation',
+        constraints: 'No bridge',
+        genreId: 'indie-folk',
+        moods: ['Wistful'],
+        targetBpm: 88,
+        voiceRegister: 'vernacular',
+        mode: 'generate',
+        inspiration: {
+          artist: 'Ref Artist',
+          songTitle: 'Ref Song',
+          vocalTags: ['close-mic baritone'],
+          soundGrooveTags: ['brushed snare'],
+          borrow: {
+            vocals: true,
+            soundGroove: true,
+            tempoBpm: true,
+            lyricCadence: false,
+          },
+          audioProfile: { bpm: 88 },
+        },
+      },
+      { immediate: true },
+    )
+
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Song idea')).toHaveValue('Late night diner')
+    })
+    expect(screen.getByLabelText('Target BPM (optional)')).toHaveValue(88)
+    expect(screen.getByTestId('dna-preview-card')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Clear all' }))
+    expect(
+      screen.getByText(/Clear all New fields and active Session\? History stays safe\./i),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Confirm clear' }))
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Song idea')).toHaveValue('')
+    })
+    expect(screen.getByLabelText('Real details / lines to weave in (optional)')).toHaveValue('')
+    expect(screen.getByLabelText('Title hint (optional)')).toHaveValue('')
+    expect(screen.getByLabelText('Reference vibes (optional)')).toHaveValue('')
+    expect(screen.getByLabelText('Constraints (optional)')).toHaveValue('')
+    expect(screen.getByLabelText('Target BPM (optional)')).toHaveValue(null)
+    expect(screen.getByRole('radio', { name: 'Auto (match genre)' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+    expect(screen.queryByTestId('dna-preview-card')).not.toBeInTheDocument()
+
+    // Active Session is detached cleanly
+    await user.click(screen.getByRole('button', { name: 'Session' }))
+    expect(screen.getByRole('heading', { name: 'No Active Session' })).toBeInTheDocument()
+
+    // Prior session remains intact in Dexie History
+    const persisted = await db.sessions.get(saved.id)
+    expect(persisted?.result.title).toBe('Tin Roof Rain')
+  })
+
+  it('scrubs raw Genius lyrics in upsertSession and History Load seed restores full seed into New', async () => {
+    const user = userEvent.setup()
+    const now = new Date().toISOString()
+    const rawDna = {
+      artist: 'Reference Artist',
+      songTitle: 'Reference Track',
+      vocalTags: ['breathy alto'],
+      soundGrooveTags: ['dry drums', 'analog bass'],
+      borrow: {
+        vocals: true,
+        soundGroove: false,
+        tempoBpm: true,
+        lyricCadence: false,
+      },
+      audioProfile: { bpm: 92 },
+      geniusLyrics: 'MUST NEVER BE STORED',
+      rawLyrics: 'ALSO SCRUBBED',
+    } as unknown as InspirationDna
+
+    await upsertSession({
+      id: 'sess_seed_capture',
+      createdAt: now,
+      updatedAt: now,
+      idea: {
+        rawIdea: 'Driving home after the show',
+        realDetails: '"Meet me by the parking ramp"',
+        titleHint: 'Parking Ramp',
+        referenceVibes: 'warm tape',
+        constraints: 'Short outro',
+        genreId: 'indie-folk',
+        moods: ['Wistful'],
+        targetBpm: 92,
+        voiceRegister: 'blunt',
+        mode: 'generate',
+        inspiration: rawDna,
+      },
+      result: {
+        title: 'Parking Ramp',
+        lyrics: '[Verse 1]\nTaillights fading down the hill',
+        stylePrompt: 'indie folk, dry vocal, 92 BPM',
+        excludeStyles: 'metal',
+      },
+      evalSummary: null,
+      versions: [],
+      pinned: false,
+      tags: [],
+    })
+
+    const stored = await db.sessions.get('sess_seed_capture')
+    expect(stored?.idea.inspiration?.vocalTags).toEqual(['breathy alto'])
+    expect(stored?.idea.inspiration?.borrow?.soundGroove).toBe(false)
+    expect(stored?.idea.inspiration && 'geniusLyrics' in stored.idea.inspiration).toBe(false)
+    expect(stored?.idea.inspiration && 'rawLyrics' in stored.idea.inspiration).toBe(false)
+
+    render(
+      <MemoryRouter initialEntries={['/history']}>
+        <App />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText('Parking Ramp')).toBeInTheDocument()
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Load seed in New' }))
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Song idea')).toHaveValue('Driving home after the show')
+    })
+    expect(screen.getByLabelText('Real details / lines to weave in (optional)')).toHaveValue(
+      '"Meet me by the parking ramp"',
+    )
+    expect(screen.getByLabelText('Title hint (optional)')).toHaveValue('Parking Ramp')
+    expect(screen.getByLabelText('Reference vibes (optional)')).toHaveValue('warm tape')
+    expect(screen.getByLabelText('Constraints (optional)')).toHaveValue('Short outro')
+    expect(screen.getByLabelText('Target BPM (optional)')).toHaveValue(92)
+    expect(screen.getByRole('radio', { name: 'Blunt / street-level' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+    expect(screen.getByTestId('dna-preview-card')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Vocals' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Sound & groove' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
+  })
+
+  it('Settings displays Storage protection status, usage estimate, and requests persistent storage', async () => {
+    const user = userEvent.setup()
+    const persistMock = vi.fn().mockResolvedValue(true)
+    const persistedMock = vi.fn().mockResolvedValue(false)
+    const estimateMock = vi.fn().mockResolvedValue({
+      usage: 1_258_291,
+      quota: 48_318_382_080,
+    })
+
+    const originalStorage = navigator.storage
+    Object.defineProperty(navigator, 'storage', {
+      configurable: true,
+      value: {
+        persisted: persistedMock,
+        persist: persistMock,
+        estimate: estimateMock,
+      },
+    })
+
+    try {
+      render(
+        <MemoryRouter initialEntries={['/settings']}>
+          <App />
+        </MemoryRouter>,
+      )
+
+      await waitFor(() => {
+        expect(screen.getByText('Best-effort')).toBeInTheDocument()
+      })
+      expect(screen.getByText(/1\.2 MB used of 45 GB quota/i)).toBeInTheDocument()
+      expect(
+        screen.getByText(/Installing as a PWA helps Chrome keep persistent storage enabled/i),
+      ).toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Request persistent storage' }))
+      await waitFor(() => {
+        expect(persistMock).toHaveBeenCalledTimes(1)
+        expect(screen.getByText('Persistent')).toBeInTheDocument()
+      })
+    } finally {
+      Object.defineProperty(navigator, 'storage', {
+        configurable: true,
+        value: originalStorage,
+      })
+    }
+  })
+
+  it('Settings handles missing navigator.storage gracefully', async () => {
+    const originalStorage = navigator.storage
+    Object.defineProperty(navigator, 'storage', {
+      configurable: true,
+      value: undefined,
+    })
+
+    try {
+      render(
+        <MemoryRouter initialEntries={['/settings']}>
+          <App />
+        </MemoryRouter>,
+      )
+
+      await waitFor(() => {
+        expect(screen.getByTestId('storage-protection-card')).toBeInTheDocument()
+      })
+      expect(screen.queryByText('Best-effort')).not.toBeInTheDocument()
+      expect(screen.queryByText('Persistent')).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Request persistent storage' }),
+      ).not.toBeInTheDocument()
+    } finally {
+      Object.defineProperty(navigator, 'storage', {
+        configurable: true,
+        value: originalStorage,
+      })
+    }
   })
 })

@@ -112,6 +112,7 @@ interface NewSongIntakeProps {
   idea: SongIdea
   onChange: (next: SongIdea) => void
   onReset?: () => void
+  hasActiveSession?: boolean
   onSubmit: () => void
   running: boolean
   onProposeChange?: (change: PendingSongChange) => void
@@ -127,6 +128,7 @@ export function NewSongIntake({
   idea,
   onChange,
   onReset,
+  hasActiveSession = false,
   onSubmit,
   running,
   onProposeChange,
@@ -150,6 +152,7 @@ export function NewSongIntake({
   const [glossaryQuery, setGlossaryQuery] = useState('')
   const [wandRequest, setWandRequest] = useState<FieldWandRequest | null>(null)
   const [localPendingChange, setLocalPendingChange] = useState<PendingSongChange | null>(null)
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false)
 
   const resolvedGlossaryService = useMemo(
     () => glossaryService ?? new GlossaryService(),
@@ -371,8 +374,28 @@ export function NewSongIntake({
     })
   }
 
-  function handleClear() {
+  const hasNewContent = Boolean(
+    idea.rawIdea.trim() ||
+      (idea.realDetails ?? '').trim() ||
+      (idea.voiceRegister && idea.voiceRegister !== 'auto') ||
+      (idea.titleHint ?? '').trim() ||
+      (idea.referenceVibes ?? '').trim() ||
+      (idea.constraints ?? '').trim() ||
+      idea.genreId ||
+      idea.genre ||
+      selectedMoods.length > 0 ||
+      (idea.targetBpm !== null && idea.targetBpm !== undefined) ||
+      idea.inspiration,
+  )
+  const hasClearableContent = hasNewContent || hasActiveSession
+
+  function performClear() {
+    setConfirmClearOpen(false)
     setDnaError(null)
+    setDnaSaveNotice(null)
+    setSelectedDnaTag(null)
+    setTagAiError(null)
+    setMoodPickerOpen(false)
     if (onReset) {
       onReset()
       return
@@ -391,6 +414,14 @@ export function NewSongIntake({
       targetBpm: null,
       inspiration: null,
     })
+  }
+
+  function handleClear() {
+    if (hasClearableContent) {
+      setConfirmClearOpen(true)
+      return
+    }
+    performClear()
   }
 
   return (
@@ -547,24 +578,57 @@ export function NewSongIntake({
         />
       </div>
 
-      {/* Compact Vibe Vault / Clear row */}
-      <div className="grid grid-cols-2 gap-2">
-        <button
-          type="button"
-          onClick={() => setVibeVaultOpen(true)}
-          className="studio-btn-outline text-xs py-2"
-        >
-          <Bookmark className="h-3.5 w-3.5 text-amber" />
-          Vibe Vault
-        </button>
-        <button
-          type="button"
-          onClick={handleClear}
-          className="studio-btn-outline text-xs py-2"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          Clear
-        </button>
+      {/* Compact Vibe Vault / Clear all row */}
+      <div className="space-y-2">
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setVibeVaultOpen(true)}
+            className="studio-btn-outline text-xs py-2"
+          >
+            <Bookmark className="h-3.5 w-3.5 text-amber" />
+            Vibe Vault
+          </button>
+          <button
+            type="button"
+            disabled={running}
+            onClick={handleClear}
+            className="studio-btn-outline text-xs py-2"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Clear all
+          </button>
+        </div>
+
+        {confirmClearOpen && (
+          <div
+            role="alertdialog"
+            aria-label="Confirm clear all"
+            className="rounded-xl border border-amber/40 bg-amber/10 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+          >
+            <p className="text-text min-w-0 flex-1">
+              {hasActiveSession
+                ? 'Clear all New fields and active Session? History stays safe.'
+                : 'Clear all New fields? History stays safe.'}
+            </p>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setConfirmClearOpen(false)}
+                className="studio-btn-outline text-xs py-1 px-2.5"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={performClear}
+                className="rounded-lg bg-amber px-2.5 py-1 text-xs font-semibold text-ink hover:opacity-90 cursor-pointer"
+              >
+                Confirm clear
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Genre template + Multi-select Mood picker + Target BPM */}

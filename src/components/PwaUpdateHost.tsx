@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { useRegisterSW } from 'virtual:pwa-register/react'
 import { UpdateBanner } from '@/components/UpdateBanner'
+import { flushPendingWorkspaceWrites } from '@/services/workspaceState'
 
 export const UPDATE_CHECK_COOLDOWN_MS = 15_000
 export const UPDATE_CHECK_INTERVAL_MS = 60_000
@@ -155,7 +156,10 @@ export function PwaUpdateHost({ suppressed = false }: PwaUpdateHostProps) {
     <UpdateBanner
       visible={needRefresh}
       suppressed={suppressed}
-      onRestart={() => void updateServiceWorker(true)}
+      onRestart={() => {
+        flushPendingWorkspaceWrites()
+        void updateServiceWorker(true)
+      }}
       onDismiss={() => setNeedRefresh(false)}
     />
   )

@@ -11,6 +11,8 @@ import {
   type PendingSongChange,
 } from '@/components/ReviewChangesSheet'
 import { StorageNudge } from '@/components/StorageNudge'
+import { genreById } from '@/data/genreTemplates'
+import { isVoiceRegister } from '@/data/voiceRegisters'
 import { db, getSettings, resolveFastModel, upsertSession } from '@/db/taglineDb'
 import { ApiConnectionScreen } from '@/screens/ApiConnectionScreen'
 import { SettingsScreen } from '@/screens/SettingsScreen'
@@ -51,6 +53,7 @@ import {
   loadActiveTab,
   loadNewIdea,
   loadRescueIdea,
+  sanitizeInspirationForStorage,
   saveActiveSessionId,
   saveActiveTab,
   saveBlankSession,
@@ -79,7 +82,37 @@ function createBlankNewIdea(): SongIdea {
     genreId: null,
     moods: [],
     targetBpm: null,
+    inspiration: null,
   }
+}
+
+function normalizeNewIdeaSeed(idea: SongIdea): SongIdea {
+  const base = createBlankNewIdea()
+  const resolvedGenre =
+    idea.genreId && typeof idea.genreId === 'string'
+      ? (genreById(idea.genreId) ?? idea.genre ?? null)
+      : (idea.genre ?? null)
+  const sanitized: SongIdea = {
+    ...base,
+    ...idea,
+    mode: 'generate',
+    rawIdea: typeof idea.rawIdea === 'string' ? idea.rawIdea : '',
+    realDetails: typeof idea.realDetails === 'string' ? idea.realDetails : '',
+    voiceRegister: isVoiceRegister(idea.voiceRegister) ? idea.voiceRegister : 'auto',
+    titleHint: typeof idea.titleHint === 'string' ? idea.titleHint : '',
+    referenceVibes: typeof idea.referenceVibes === 'string' ? idea.referenceVibes : '',
+    constraints: typeof idea.constraints === 'string' ? idea.constraints : '',
+    genreId: resolvedGenre?.id ?? (typeof idea.genreId === 'string' ? idea.genreId : null),
+    genre: resolvedGenre,
+    moods: Array.isArray(idea.moods) ? [...idea.moods] : [],
+    targetBpm:
+      typeof idea.targetBpm === 'number' && Number.isFinite(idea.targetBpm)
+        ? idea.targetBpm
+        : null,
+    inspiration: sanitizeInspirationForStorage(idea.inspiration),
+  }
+  delete sanitized.isDirectPaste
+  return sanitized
 }
 
 function createBlankRescueIdea(): SongIdea {
@@ -231,8 +264,9 @@ export default function App() {
       !(newIdea.referenceVibes ?? '').trim() &&
       !(newIdea.constraints ?? '').trim() &&
       !newIdea.genreId &&
+      !newIdea.genre &&
       (newIdea.moods?.length ?? 0) === 0 &&
-      !newIdea.targetBpm &&
+      (newIdea.targetBpm === null || newIdea.targetBpm === undefined) &&
       !newIdea.inspiration
     if (isEmpty) {
       clearNewIdea()
@@ -254,7 +288,9 @@ export default function App() {
       !(r?.stylePrompt ?? '').trim() &&
       !(r?.excludeStyles ?? '').trim() &&
       !(r?.originalIdea ?? '').trim() &&
-      !(r?.creatorNotes ?? '').trim()
+      !(r?.creatorNotes ?? '').trim() &&
+      (r?.targetBpm === null || r?.targetBpm === undefined) &&
+      (rescueIdea.targetBpm === null || rescueIdea.targetBpm === undefined)
     if (isEmpty) {
       clearRescueIdea()
     } else {
@@ -586,13 +622,40 @@ export default function App() {
       setEditingFromSessionId(null)
     }
     if (idea.mode === 'rescue' || idea.rescue) {
-      setRescueIdea({ ...idea, mode: 'rescue' })
+      const nextRescue: SongIdea = {
+        ...createBlankRescueIdea(),
+        ...idea,
+        mode: 'rescue',
+        rescue: {
+          ...createBlankRescueIdea().rescue!,
+          ...(idea.rescue ?? {}),
+        },
+      }
+      setRescueIdea(nextRescue)
+      saveRescueIdea(nextRescue, { immediate: true })
       setActiveTab('rescue')
     } else {
-      setNewIdea({ ...idea, mode: 'generate' })
+      const nextIdea = normalizeNewIdeaSeed(idea)
+      setNewIdea(nextIdea)
+      saveNewIdea(nextIdea, { immediate: true })
       setActiveTab('new')
     }
     navigate('/')
+  }
+
+  async function handleFullClearNewAndSession(): Promise<void> {
+    await flushCurrentSession()
+    clearNewIdea()
+    setNewIdea(createBlankNewIdea())
+    setActiveSession(null)
+    setSessionIdea(null)
+    setUndoStack([])
+    setRedoStack([])
+    setPasses([])
+    setPendingChange(null)
+    setEditingFromSessionId(null)
+    setErrorMsg(null)
+    clearActiveSessionRef()
   }
 
   function updateActiveResult(
@@ -1245,10 +1308,8 @@ export default function App() {
             <NewSongIntake
               idea={newIdea}
               onChange={setNewIdea}
-              onReset={() => {
-                clearNewIdea()
-                setNewIdea(createBlankNewIdea())
-              }}
+              hasActiveSession={Boolean(activeSession)}
+              onReset={() => void handleFullClearNewAndSession()}
               running={running}
               onProposeChange={setPendingChange}
               onSubmit={() =>

@@ -25,10 +25,14 @@ export function StorageNudge({ initialHasData }: StorageNudgeProps) {
     }
 
     void (async () => {
-      const alreadyPersisted =
-        typeof navigator.storage.persisted === 'function'
-          ? await navigator.storage.persisted()
-          : false
+      let alreadyPersisted = false
+      if (typeof navigator.storage.persisted === 'function') {
+        try {
+          alreadyPersisted = await navigator.storage.persisted()
+        } catch {
+          alreadyPersisted = false
+        }
+      }
       if (!active || alreadyPersisted) return
 
       let hasData = initialHasData

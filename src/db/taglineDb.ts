@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie'
 import { dedupeVersions, didVersionsChange } from '@/services/versionHistory'
+import { sanitizeInspirationForStorage } from '@/services/workspaceState'
 import {
   DEFAULT_APP_SETTINGS,
   type AppSettings,
@@ -77,6 +78,17 @@ export async function enforceSessionCap(
   return idsToDelete.length
 }
 
+function sanitizeSessionIdea(session: GenerationSession): GenerationSession {
+  if (!session.idea?.inspiration) return session
+  return {
+    ...session,
+    idea: {
+      ...session.idea,
+      inspiration: sanitizeInspirationForStorage(session.idea.inspiration),
+    },
+  }
+}
+
 function sanitizeSessionVersions(session: GenerationSession): {
   session: GenerationSession
   changed: boolean
@@ -99,7 +111,8 @@ export async function upsertSession(
   database: TaglineDatabase = db,
 ): Promise<void> {
   const { session: cleaned } = sanitizeSessionVersions(session)
-  await database.sessions.put(cleaned)
+  const sanitized = sanitizeSessionIdea(cleaned)
+  await database.sessions.put(sanitized)
   await enforceSessionCap(database)
 }
 
@@ -108,7 +121,7 @@ export async function upsertSessions(
   database: TaglineDatabase = db,
 ): Promise<number> {
   if (sessions.length === 0) return 0
-  const cleaned = sessions.map((s) => sanitizeSessionVersions(s).session)
+  const cleaned = sessions.map((s) => sanitizeSessionIdea(sanitizeSessionVersions(s).session))
   await database.sessions.bulkPut(cleaned)
   await enforceSessionCap(database)
   return cleaned.length

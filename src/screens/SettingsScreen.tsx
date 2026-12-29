@@ -7,6 +7,8 @@ import {
   Download,
   HardDrive,
   RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
   Smartphone,
   Upload,
 } from 'lucide-react'
@@ -28,11 +30,85 @@ interface DbStats {
   voiceMemos: number
 }
 
+interface StorageProtectionState {
+  supported: boolean
+  canRequest: boolean
+  persisted: boolean | null
+  usageBytes: number | null
+  quotaBytes: number | null
+}
+
+export function formatStorageBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B'
+  if (bytes < 1024) return `${Math.round(bytes)} B`
+  const kb = bytes / 1024
+  if (kb < 1024) return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`
+  const mb = kb / 1024
+  if (mb < 1024) return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`
+  const gb = mb / 1024
+  return `${gb < 10 ? gb.toFixed(1) : Math.round(gb)} GB`
+}
+
+async function readStorageProtection(): Promise<StorageProtectionState> {
+  if (typeof navigator === 'undefined' || !navigator.storage) {
+    return {
+      supported: false,
+      canRequest: false,
+      persisted: null,
+      usageBytes: null,
+      quotaBytes: null,
+    }
+  }
+  const canRequest = typeof navigator.storage.persist === 'function'
+  let persisted: boolean | null = null
+  let usageBytes: number | null = null
+  let quotaBytes: number | null = null
+
+  if (typeof navigator.storage.persisted === 'function') {
+    try {
+      persisted = await navigator.storage.persisted()
+    } catch {
+      persisted = null
+    }
+  }
+
+  if (typeof navigator.storage.estimate === 'function') {
+    try {
+      const est = await navigator.storage.estimate()
+      if (typeof est?.usage === 'number' && Number.isFinite(est.usage)) {
+        usageBytes = est.usage
+      }
+      if (typeof est?.quota === 'number' && Number.isFinite(est.quota)) {
+        quotaBytes = est.quota
+      }
+    } catch {
+      // ignore estimate failures
+    }
+  }
+
+  return {
+    supported: typeof navigator.storage.persisted === 'function' || canRequest,
+    canRequest,
+    persisted,
+    usageBytes,
+    quotaBytes,
+  }
+}
+
 export function SettingsScreen() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS)
   const [hasSavedKey, setHasSavedKey] = useState(false)
   const [status, setStatus] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
   const [stats, setStats] = useState<DbStats>({ sessions: 0, vibes: 0, drafts: 0, voiceMemos: 0 })
+  const [storageInfo, setStorageInfo] = useState<StorageProtectionState>({
+    supported: false,
+    canRequest: false,
+    persisted: null,
+    usageBytes: null,
+    quotaBytes: null,
+  })
+  const [persistBusy, setPersistBusy] = useState(false)
+  const [persistMessage, setPersistMessage] = useState<string | null>(null)
   const [canInstall, setCanInstall] = useState(false)
   const [updateCheckState, setUpdateCheckState] = useState<
     'idle' | 'checking' | 'up-to-date' | 'update-ready' | 'unavailable'
@@ -75,16 +151,45 @@ export function SettingsScreen() {
   useEffect(() => {
     let active = true
     void (async () => {
-      const [loadedSettings, savedKey] = await Promise.all([getSettings(), getApiKey()])
+      const [loadedSettings, savedKey, protection] = await Promise.all([
+        getSettings(),
+        getApiKey(),
+        readStorageProtection(),
+      ])
       if (!active) return
       setSettings(loadedSettings)
       setHasSavedKey(savedKey !== null)
+      setStorageInfo(protection)
       await refreshStats()
     })()
     return () => {
       active = false
     }
   }, [])
+
+  const handleRequestPersistentStorage = async (): Promise<void> => {
+    if (typeof navigator === 'undefined' || typeof navigator.storage?.persist !== 'function') {
+      return
+    }
+    setPersistBusy(true)
+    setPersistMessage(null)
+    try {
+      const granted = await navigator.storage.persist()
+      const updated = await readStorageProtection()
+      setStorageInfo({ ...updated, persisted: granted || updated.persisted })
+      if (granted) {
+        setPersistMessage('Persistent storage enabled.')
+      } else {
+        setPersistMessage(
+          'Browser kept storage as best-effort. Export backups periodically.',
+        )
+      }
+    } catch {
+      setPersistMessage('Could not request persistent storage in this browser.')
+    } finally {
+      setPersistBusy(false)
+    }
+  }
 
   const handleInstallApp = async (): Promise<void> => {
     const outcome = await promptInstall()
@@ -285,6 +390,67 @@ export function SettingsScreen() {
                 <p className="font-mono text-sm font-semibold text-text">{stats.voiceMemos}</p>
                 <p className="text-[10px] text-text-muted">Memos</p>
               </div>
+            </div>
+
+            {/* Live Storage protection card */}
+            <div
+              data-testid="storage-protection-card"
+              className="rounded-lg border border-line bg-ink-soft p-3 space-y-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  {storageInfo.persisted === true ? (
+                    <ShieldCheck className="h-3.5 w-3.5 text-mint shrink-0" />
+                  ) : (
+                    <ShieldAlert className="h-3.5 w-3.5 text-amber shrink-0" />
+                  )}
+                  <span className="text-xs font-semibold text-text">Storage protection</span>
+                </div>
+
+                {storageInfo.supported && storageInfo.persisted !== null && (
+                  <span
+                    className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                      storageInfo.persisted
+                        ? 'border-mint/40 bg-mint/10 text-mint'
+                        : 'border-amber/40 bg-amber/10 text-amber'
+                    }`}
+                  >
+                    {storageInfo.persisted ? 'Persistent' : 'Best-effort'}
+                  </span>
+                )}
+              </div>
+
+              {storageInfo.usageBytes !== null && storageInfo.quotaBytes !== null && (
+                <p className="font-mono text-[11px] text-text-muted">
+                  {formatStorageBytes(storageInfo.usageBytes)} used of{' '}
+                  {formatStorageBytes(storageInfo.quotaBytes)} quota
+                </p>
+              )}
+
+              <p className="text-[11px] text-text-muted leading-relaxed">
+                Tagline saves everything locally on this device. Installing as a PWA helps Chrome
+                keep persistent storage enabled.
+              </p>
+
+              {storageInfo.canRequest && storageInfo.persisted !== true && (
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    disabled={persistBusy}
+                    onClick={() => void handleRequestPersistentStorage()}
+                    className="studio-btn-outline border-mint/50 text-mint text-xs py-1.5 px-3"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    {persistBusy ? 'Requesting…' : 'Request persistent storage'}
+                  </button>
+                </div>
+              )}
+
+              {persistMessage && (
+                <p role="status" className="text-[11px] text-text-muted">
+                  {persistMessage}
+                </p>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-line/60">

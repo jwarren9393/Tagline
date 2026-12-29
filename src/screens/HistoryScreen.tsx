@@ -374,15 +374,28 @@ export function HistoryScreen({ onOpenSession, onReusePrompt }: HistoryScreenPro
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        aria-label="Reuse prompt"
-                        title="Reuse prompt"
-                        onClick={() => onReusePrompt(s.idea)}
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-line text-text-muted hover:text-amber hover:border-amber cursor-pointer"
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                      </button>
+                      {modeLabel === 'generate' ? (
+                        <button
+                          type="button"
+                          aria-label="Load seed in New"
+                          title="Load seed in New"
+                          onClick={() => onReusePrompt(s.idea)}
+                          className="inline-flex h-7 items-center gap-1 rounded-full border border-line px-2 text-[10px] font-medium text-text-muted hover:text-amber hover:border-amber cursor-pointer whitespace-nowrap"
+                        >
+                          <RefreshCw className="h-3 w-3 shrink-0" />
+                          <span>Load seed</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          aria-label="Reuse prompt"
+                          title="Reuse prompt"
+                          onClick={() => onReusePrompt(s.idea)}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-line text-text-muted hover:text-amber hover:border-amber cursor-pointer"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                       <button
                         type="button"
                         aria-label="Export session"
