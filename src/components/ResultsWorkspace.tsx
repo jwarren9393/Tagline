@@ -58,6 +58,7 @@ interface ResultsWorkspaceProps {
   onSendChat: (message: string, label?: string) => Promise<string>
   onRegeneratePrompt: (idea: SongIdea) => void
   onEditAsNewIdea: (idea: SongIdea) => void
+  onNewBlankSession?: () => void
   busyAction: string | null
 }
 
@@ -105,6 +106,7 @@ export function ResultsWorkspace({
   onSendChat,
   onRegeneratePrompt,
   onEditAsNewIdea,
+  onNewBlankSession,
   busyAction,
 }: ResultsWorkspaceProps) {
   const { result, idea } = session
@@ -438,6 +440,20 @@ export function ResultsWorkspace({
                   className="absolute right-0 mt-2 w-72 max-w-[85vw] z-30 rounded-xl border border-line bg-ink-elevated shadow-xl p-2 space-y-2"
                 >
                   <div className="space-y-1">
+                    {onNewBlankSession && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMoreOpen(false)
+                          onNewBlankSession()
+                        }}
+                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-text hover:bg-ink-soft cursor-pointer"
+                      >
+                        <Plus className="h-3.5 w-3.5 text-mint shrink-0" />
+                        New blank session
+                      </button>
+                    )}
                     <button
                       type="button"
                       role="menuitem"

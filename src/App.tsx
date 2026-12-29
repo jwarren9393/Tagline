@@ -25,10 +25,12 @@ import {
 } from '@/services/nanogptClient'
 import { promptEval } from '@/services/promptEval'
 import {
+  ORIGINAL_PASTE_LABEL,
   createVersionSnapshot,
   dedupeVersions,
   deleteVersion,
   didVersionsChange,
+  getInitialVersionLabel,
   keepCurrentOnlyVersion,
   pushVersionSnapshot,
   selectVersionSnapshot,
@@ -77,6 +79,41 @@ function createBlankRescueIdea(): SongIdea {
 
 function makeSessionId(): string {
   return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+}
+
+function hasSessionContent(
+  result: Pick<GenerationResult, 'title' | 'lyrics' | 'stylePrompt' | 'excludeStyles'>,
+): boolean {
+  return (
+    result.title.trim().length > 0 ||
+    result.lyrics.trim().length > 0 ||
+    result.stylePrompt.trim().length > 0 ||
+    result.excludeStyles.trim().length > 0
+  )
+}
+
+function createBlankSession(): GenerationSession {
+  const now = new Date().toISOString()
+  return {
+    id: makeSessionId(),
+    createdAt: now,
+    updatedAt: now,
+    idea: {
+      rawIdea: '',
+      mode: 'generate',
+      isDirectPaste: true,
+    },
+    result: {
+      title: '',
+      lyrics: '',
+      stylePrompt: '',
+      excludeStyles: '',
+    },
+    evalSummary: null,
+    versions: [],
+    pinned: false,
+    tags: [],
+  }
 }
 
 export default function App() {
@@ -157,6 +194,91 @@ export default function App() {
       // keep UI responsive even if storage quota is tight
     }
   }, [])
+
+  const flushCurrentSession = useCallback(async () => {
+    if (!activeSession) return
+    if (
+      !hasSessionContent(activeSession.result) &&
+      (activeSession.versions?.length ?? 0) === 0
+    ) {
+      return
+    }
+    await persistSession(activeSession)
+  }, [activeSession, persistSession])
+
+  async function handleNewBlankSession(): Promise<void> {
+    await flushCurrentSession()
+    const blank = createBlankSession()
+    setSessionIdea(blank.idea)
+    setActiveSession(blank)
+    setUndoStack([])
+    setRedoStack([])
+    setPasses([])
+    setPendingChange(null)
+    setEditingFromSessionId(null)
+    setErrorMsg(null)
+    setActiveTab('session')
+  }
+
+  async function handleOpenRescueInSession(): Promise<void> {
+    const rescue = rescueIdea.rescue
+    const title = (rescue?.title ?? '').trim()
+    const lyrics = rescue?.lyrics ?? ''
+    const stylePrompt = rescue?.stylePrompt ?? ''
+    const excludeStyles = rescue?.excludeStyles ?? ''
+    if (!lyrics.trim() && !stylePrompt.trim()) return
+
+    await flushCurrentSession()
+
+    const now = new Date().toISOString()
+    const ideaSnapshot: SongIdea = {
+      ...rescueIdea,
+      mode: 'rescue',
+      isDirectPaste: true,
+      rawIdea: rescue?.creatorNotes || title || rescueIdea.rawIdea || 'Direct Suno paste',
+      rescue: {
+        ...rescue,
+        title,
+        lyrics,
+        stylePrompt,
+        excludeStyles,
+      },
+    }
+    const result: GenerationResult = {
+      title,
+      lyrics,
+      stylePrompt,
+      excludeStyles,
+    }
+    const initialVersion = createVersionSnapshot({
+      result,
+      label: ORIGINAL_PASTE_LABEL,
+      source: 'edit',
+      createdAt: now,
+    })
+    const session: GenerationSession = {
+      id: makeSessionId(),
+      createdAt: now,
+      updatedAt: now,
+      idea: ideaSnapshot,
+      result,
+      evalSummary: promptEval.evaluateResult(result),
+      versions: [initialVersion],
+      pinned: false,
+      tags: [],
+    }
+
+    setSessionIdea(ideaSnapshot)
+    setActiveSession(session)
+    setUndoStack([])
+    setRedoStack([])
+    setPasses([])
+    setPendingChange(null)
+    setEditingFromSessionId(null)
+    setErrorMsg(null)
+    setActiveTab('session')
+    await persistSession(session)
+  }
 
   async function runPipeline(params: {
     mode: 'generate' | 'rescue'
@@ -337,7 +459,9 @@ export default function App() {
       versions,
     }
     setActiveSession(updated)
-    void persistSession(updated)
+    if (hasSessionContent(updated.result) || (updated.versions?.length ?? 0) > 0) {
+      void persistSession(updated)
+    }
   }
 
   function handleUndo(): void {
@@ -440,9 +564,7 @@ export default function App() {
       result: prevResult,
       label:
         existingVersions.length === 0
-          ? activeSession.idea.mode === 'rescue'
-            ? 'Initial Rescue'
-            : 'Initial Draft'
+          ? getInitialVersionLabel(activeSession.idea)
           : `Before: ${change.label}`,
       source: existingVersions.length === 0 ? 'initial' : 'edit',
       createdAt: now,
@@ -548,7 +670,9 @@ export default function App() {
       updatedAt: new Date().toISOString(),
     }
     setActiveSession(updated)
-    void persistSession(updated)
+    if (hasSessionContent(updated.result) || (updated.versions?.length ?? 0) > 0) {
+      void persistSession(updated)
+    }
   }
 
   function handleSendDraftToRescue(payload: {
@@ -717,6 +841,7 @@ export default function App() {
               onChange={setRescueIdea}
               running={running}
               onSubmit={() => void runPipeline({ mode: 'rescue', idea: rescueIdea })}
+              onOpenInSession={() => void handleOpenRescueInSession()}
             />
           </ErrorBoundary>
         )}
@@ -764,6 +889,7 @@ export default function App() {
                     void runPipeline({ mode, idea, reviewAgainstActive: true })
                   }}
                   onEditAsNewIdea={(idea) => handleReusePrompt(idea, true)}
+                  onNewBlankSession={() => void handleNewBlankSession()}
                   busyAction={busyAction}
                 />
               ) : (
@@ -776,8 +902,15 @@ export default function App() {
                     <div className="flex flex-wrap justify-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setActiveTab('new')}
+                        onClick={() => void handleNewBlankSession()}
                         className="studio-btn-primary text-xs"
+                      >
+                        New blank session
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('new')}
+                        className="studio-btn-outline text-xs"
                       >
                         New Song
                       </button>

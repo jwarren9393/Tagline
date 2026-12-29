@@ -4,7 +4,7 @@
 >
 > **Agent guide:** [`AGENTS.md`](AGENTS.md) · **User guide:** [`README.md`](README.md)
 >
-> **Last updated:** 2026-12-28 · **Phase:** AI Review → Refine Pipeline · **Tests:** 96
+> **Last updated:** 2026-12-28 · **Phase:** Blank Session & Direct Suno Paste · **Tests:** 100
 
 ---
 
@@ -42,7 +42,7 @@ Tagline/
 │   └── index.test.ts           # Worker unit tests (10 tests)
 └── src/
     ├── main.tsx · App.tsx · index.css # Install capture, single-shell nav, keyboard shortcuts, ErrorBoundary & PWA polish
-    ├── App.test.tsx            # Studio shell, Settings Hub, Vibe Vault, Songwriting->Rescue handoff, 2-tab Session, Review Sheet, AI Review->Refine & Versions popover tests (13 tests)
+    ├── App.test.tsx            # Studio shell, Settings Hub, Vibe Vault, Songwriting->Rescue handoff, 2-tab Session, Review Sheet, AI Review->Refine, Versions popover, Blank Session & Direct Suno Paste tests (16 tests)
     ├── themeContrast.test.ts   # WCAG AA (>= 4.5:1) contrast checks for src/index.css tokens (10 tests)
     ├── test/setup.ts           # fake-indexeddb + @testing-library/jest-dom
     ├── types/
@@ -162,3 +162,4 @@ Tagline/
 - **UI & Feature-Parity Polish Pass ✅ Complete:** Compact single-row header with amber status dot and mint segmented pill navigation (`New | Rescue | Write | Session`), flat card-free **New Song** (Fraunces heading, inline Inspiration DNA, Vibe Vault sheet, favorite-pinned Genre & multi-select Mood picker) and **Lyric Rescue** (amber toggle switches), **Songwriting Studio** (2-row pill toolbar with modal sheets, compact Metronome card with time signature & stepper, single-row scrollable tags, inline Flow check bar, and Lyric Rescue handoff with BPM), two-level **Settings Hub** + dedicated `/settings/api` **API & connection** screen, and compact **History** cards with `PromptEval` scores.
 - **Session Simplification & Review-Sheet Overhaul ✅ Complete:** Simplified both `New` and `Rescue` sessions to 2 tabs (`Lyrics & Style | Refine Chat`), moved secondary actions (`Export .tagline.json`, `Save vibe`, mode-aware `Regenerate`/`Re-rescue` & `Edit as new idea`/`Edit rescue paste`, Tags, Pass notes) into a compact `⋯ More` menu, removed unused UI (`Share Suno Pack`, `A/B test`, `Lines & Locks`, `Diff` tab, `Suno feedback notes`, `Takes & Links`, `PromptEval` checklist UI), replaced the split judge UI with a unified collapsible **AI Review** (`llmJudge.ts` focused on qualitative craft), introduced universal **Accept / Reject** `ReviewChangesSheet.tsx` for every AI mutation, fixed `0–X syl` ad-lib-only section spreads in `syllableAnalyzer.ts`, added automatic `Restored:` chain deduplication on Dexie load/save and `.tagline.json` import, and replaced the native `<select>` with an interactive **`Versions (N)`** popover supporting per-version delete and `Keep current only`.
 - **AI Review → Refine Pipeline ✅ Complete:** Added `normalizeJudgeItems` & `buildJudgeRefineMessage` in `llmJudge.ts` (cleanly splitting both structured arrays and legacy `;`-delimited review strings, and formatting bulleted display notes instead of `; `-joined walls of text), updated `EvalPanel.tsx` to render individual bulleted Strengths, selectable Suggestion checkboxes with a `Select all / None` toggle (all checked by default when a new review runs), and an **`Apply selected (N)`** button next to `Re-run AI Review`, and added an optional **`Include AI Review (N selected)`** toggle chip in `Refine Chat` (`ResultsWorkspace.tsx`) that injects checked suggestions alongside user instructions (or sends with an empty box) while keeping manual free-text refining untouched and routing every proposed change through the **Accept / Reject `ReviewChangesSheet`**.
+- **Blank Session & Direct Suno Paste Flow ✅ Complete:** Added **`New blank session`** to the Session `⋯ More` menu and empty-state view (flushing the active session with all edits, `llmJudge`, and `versions` to Dexie before switching, and deferring persistence of the blank session until it has actual content), added **`Open in Session`** next to `Rescue Lyrics` on the Rescue tab (skipping the 5-pass pipeline and seeding the initial version snapshot as **`Original paste`**), and added `isDirectPaste` + `ORIGINAL_PASTE_LABEL` / `getInitialVersionLabel` in `versionHistory.ts` so accepting an AI edit on a pasted blank session preserves the untouched starting state as **`Original paste`**.

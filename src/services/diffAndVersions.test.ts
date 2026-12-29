@@ -7,10 +7,12 @@ import {
 } from '@/services/diffService'
 import {
   MAX_SONG_VERSIONS,
+  ORIGINAL_PASTE_LABEL,
   createVersionSnapshot,
   dedupeVersions,
   deleteVersion,
   formatRestoredLabel,
+  getInitialVersionLabel,
   keepCurrentOnlyVersion,
   pushVersionSnapshot,
   selectVersionSnapshot,
@@ -246,5 +248,16 @@ Edited hook`
     })
     expect(kept).toHaveLength(1)
     expect(kept[0].id).toBe('v1')
+  })
+
+  it('getInitialVersionLabel returns Original paste for direct paste sessions', () => {
+    expect(getInitialVersionLabel({ mode: 'generate', isDirectPaste: true })).toBe(
+      ORIGINAL_PASTE_LABEL,
+    )
+    expect(getInitialVersionLabel({ mode: 'rescue', isDirectPaste: true })).toBe(
+      ORIGINAL_PASTE_LABEL,
+    )
+    expect(getInitialVersionLabel({ mode: 'rescue' })).toBe('Initial Rescue')
+    expect(getInitialVersionLabel({ mode: 'generate' })).toBe('Initial Draft')
   })
 })

@@ -63,6 +63,8 @@ export interface LyricRescueInput {
 export interface SongIdea {
   rawIdea: string
   mode?: SongMode
+  /** True when the session started from a blank session or direct Suno paste. */
+  isDirectPaste?: boolean
   titleHint?: string
   referenceVibes?: string
   constraints?: string

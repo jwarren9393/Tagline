@@ -12,6 +12,7 @@ import {
   formatJudgeDisplayNotes,
   normalizeJudgeItems,
 } from '@/services/llmJudge'
+import { LyricPipeline } from '@/services/lyricPipeline'
 import { db, getApiKey, getSettings, upsertSession } from '@/db/taglineDb'
 import {
   kGoodLyricsFixture as kGoodLyrics,
@@ -663,5 +664,177 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     expect(onSendChat).toHaveBeenCalledTimes(2)
     expect(onSendChat.mock.calls[1][0]).toContain('1. Replace neon lights cliché')
     expect(onSendChat.mock.calls[1][0]).not.toContain('Sharpen chorus hook')
+  })
+
+  it('preserves prior session when starting New blank session and skips persisting empty rows', async () => {
+    const user = userEvent.setup()
+    await upsertSession({
+      id: 'prior-sess-1',
+      createdAt: '2026-12-28T00:00:00.000Z',
+      updatedAt: '2026-12-28T00:00:00.000Z',
+      idea: { rawIdea: 'Rainy bus ride', mode: 'generate' },
+      result: {
+        title: 'Bus Stop Rain',
+        lyrics: kGoodLyrics,
+        stylePrompt: kGoodStyle,
+        excludeStyles: kGoodExclude,
+        llmJudge: {
+          score: 84,
+          maxScore: 100,
+          summary: 'Nice imagery.',
+          strengths: ['Grounded detail'],
+          fixes: ['Tighten bridge'],
+          ranAt: '2026-12-28T00:00:00.000Z',
+        },
+      },
+      versions: [
+        {
+          id: 'v-prior-0',
+          label: 'Initial Draft',
+          createdAt: '2026-12-28T00:00:00.000Z',
+          title: 'Bus Stop Rain',
+          lyrics: kGoodLyrics,
+          stylePrompt: kGoodStyle,
+          excludeStyles: kGoodExclude,
+          source: 'initial',
+        },
+      ],
+      tags: [],
+    })
+
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    )
+
+    // Open prior session from History and make an edit
+    await user.click(screen.getByRole('link', { name: /history/i }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Bus Stop Rain' })).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole('button', { name: 'Bus Stop Rain' }))
+    await waitFor(() => {
+      expect(screen.getByLabelText('Song title')).toHaveValue('Bus Stop Rain')
+    })
+
+    const titleBox = screen.getByLabelText('Song title')
+    await user.clear(titleBox)
+    await user.type(titleBox, 'Bus Stop Rain v2')
+
+    // Start New blank session from the More menu
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    await user.click(screen.getByRole('menuitem', { name: 'New blank session' }))
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Song title')).toHaveValue('')
+    })
+    expect(screen.getByLabelText('Lyrics')).toHaveValue('')
+    expect(screen.getByLabelText('Style Prompt')).toHaveValue('')
+    expect(screen.getByLabelText('Exclude Styles')).toHaveValue('')
+    expect(screen.queryByRole('button', { name: 'Version history' })).not.toBeInTheDocument()
+
+    // Prior session must be preserved intact in Dexie and no blank row created
+    await waitFor(async () => {
+      const all = await db.sessions.toArray()
+      expect(all).toHaveLength(1)
+      expect(all[0].id).toBe('prior-sess-1')
+      expect(all[0].result.title).toBe('Bus Stop Rain v2')
+      expect(all[0].result.llmJudge?.summary).toBe('Nice imagery.')
+      expect(all[0].versions).toHaveLength(1)
+      expect(all[0].versions?.[0].id).toBe('v-prior-0')
+    })
+  })
+
+  it('opens Rescue paste directly in Session with Original paste version snapshot', async () => {
+    const user = userEvent.setup()
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Rescue' }))
+
+    const openBtn = screen.getByRole('button', { name: 'Open in Session' })
+    expect(openBtn).toBeDisabled()
+
+    await user.type(screen.getByLabelText('Title (optional)'), 'Corner Booth')
+    const lyricsBox = screen.getByLabelText(/Original lyrics/i)
+    await user.click(lyricsBox)
+    await user.paste('[Verse 1]\nShort paste under forty chars')
+
+    expect(openBtn).toBeEnabled()
+    await user.type(screen.getByLabelText('Original Style (optional)'), 'indie folk, dry vocal')
+    await user.type(screen.getByLabelText('Original Exclude (optional)'), 'autotune')
+
+    await user.click(openBtn)
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Song title')).toHaveValue('Corner Booth')
+    })
+    expect(screen.getByLabelText('Lyrics')).toHaveValue(
+      '[Verse 1]\nShort paste under forty chars',
+    )
+    expect(screen.getByLabelText('Style Prompt')).toHaveValue('indie folk, dry vocal')
+    expect(screen.getByLabelText('Exclude Styles')).toHaveValue('autotune')
+
+    const versionsBtn = screen.getByRole('button', { name: 'Version history' })
+    expect(versionsBtn).toHaveTextContent('Versions (1)')
+    await user.click(versionsBtn)
+    expect(screen.getByRole('menuitem', { name: /1\. Original paste/i })).toBeInTheDocument()
+  })
+
+  it('saves untouched blank session paste as Original paste when accepting an AI edit', async () => {
+    const user = userEvent.setup()
+    const spy = vi
+      .spyOn(LyricPipeline.prototype, 'makeMoreSpecific')
+      .mockResolvedValue('[Verse 1]\nCracked vinyl booth by the highway')
+
+    try {
+      render(
+        <MemoryRouter>
+          <App />
+        </MemoryRouter>,
+      )
+
+      // Go to Session tab (empty state) and click prominent New blank session button
+      await user.click(screen.getByRole('button', { name: 'Session' }))
+      await user.click(screen.getByRole('button', { name: 'New blank session' }))
+
+      await waitFor(() => {
+        expect(screen.getByLabelText('Lyrics')).toHaveValue('')
+      })
+
+      // Paste straight from Suno
+      const lyricsBox = screen.getByLabelText('Lyrics')
+      await user.click(lyricsBox)
+      await user.paste('[Verse 1]\nOld booth by the road')
+
+      // Trigger AI rewrite and Accept in ReviewChangesSheet
+      await user.click(screen.getByRole('button', { name: 'Make more specific' }))
+      await waitFor(() => {
+        expect(screen.getByRole('dialog', { name: 'Review Changes' })).toBeInTheDocument()
+      })
+      await user.click(screen.getByRole('button', { name: 'Accept' }))
+
+      await waitFor(() => {
+        expect(screen.getByLabelText('Lyrics')).toHaveValue(
+          '[Verse 1]\nCracked vinyl booth by the highway',
+        )
+      })
+
+      const versionsBtn = screen.getByRole('button', { name: 'Version history' })
+      expect(versionsBtn).toHaveTextContent('Versions (1)')
+      await user.click(versionsBtn)
+      expect(screen.getByRole('menuitem', { name: /1\. Original paste/i })).toBeInTheDocument()
+
+      const stored = await db.sessions.toArray()
+      expect(stored).toHaveLength(1)
+      expect(stored[0].versions?.[0].label).toBe('Original paste')
+      expect(stored[0].versions?.[0].lyrics).toBe('[Verse 1]\nOld booth by the road')
+    } finally {
+      spy.mockRestore()
+    }
   })
 })

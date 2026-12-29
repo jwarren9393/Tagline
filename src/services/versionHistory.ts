@@ -1,6 +1,18 @@
 import type { GenerationResult, SongVersion } from '@/types/tagline'
 
 export const MAX_SONG_VERSIONS = 20
+export const ORIGINAL_PASTE_LABEL = 'Original paste'
+
+/**
+ * Returns the initial version label for a session based on how it started.
+ */
+export function getInitialVersionLabel(idea: {
+  mode?: string
+  isDirectPaste?: boolean
+}): string {
+  if (idea.isDirectPaste) return ORIGINAL_PASTE_LABEL
+  return idea.mode === 'rescue' ? 'Initial Rescue' : 'Initial Draft'
+}
 
 /**
  * Create a SongVersion snapshot from a GenerationResult.

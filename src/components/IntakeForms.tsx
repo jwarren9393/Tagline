@@ -600,10 +600,17 @@ interface RescueIntakeProps {
   idea: SongIdea
   onChange: (next: SongIdea) => void
   onSubmit: () => void
+  onOpenInSession?: () => void
   running: boolean
 }
 
-export function RescueIntake({ idea, onChange, onSubmit, running }: RescueIntakeProps) {
+export function RescueIntake({
+  idea,
+  onChange,
+  onSubmit,
+  onOpenInSession,
+  running,
+}: RescueIntakeProps) {
   const rescue: LyricRescueInput = idea.rescue ?? {
     title: '',
     lyrics: '',
@@ -628,6 +635,8 @@ export function RescueIntake({ idea, onChange, onSubmit, running }: RescueIntake
 
   const lyricsLen = rescue.lyrics.trim().length
   const canSubmit = lyricsLen >= 40
+  const canOpenInSession =
+    lyricsLen > 0 || (rescue.stylePrompt ?? '').trim().length > 0
 
   return (
     <div className="space-y-4">
@@ -736,15 +745,27 @@ export function RescueIntake({ idea, onChange, onSubmit, running }: RescueIntake
         </div>
       </div>
 
-      <button
-        type="button"
-        disabled={running || !canSubmit}
-        onClick={onSubmit}
-        className="studio-btn-primary w-full py-3"
-      >
-        {running ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
-        Rescue Lyrics
-      </button>
+      <div className="flex flex-wrap sm:flex-nowrap items-stretch gap-2">
+        <button
+          type="button"
+          disabled={running || !canSubmit}
+          onClick={onSubmit}
+          className="studio-btn-primary flex-1 py-3"
+        >
+          {running ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
+          Rescue Lyrics
+        </button>
+        {onOpenInSession && (
+          <button
+            type="button"
+            disabled={running || !canOpenInSession}
+            onClick={onOpenInSession}
+            className="studio-btn-outline shrink-0 py-3 px-4 text-xs whitespace-nowrap"
+          >
+            Open in Session
+          </button>
+        )}
+      </div>
     </div>
   )
 }
