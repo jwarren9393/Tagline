@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { Check, X } from 'lucide-react'
 import { computeLineDiff } from '@/services/diffService'
 import type { GenerationResult, SongIdea, SongVersion } from '@/types/tagline'
@@ -9,8 +9,17 @@ export interface PendingSongChange {
   source: SongVersion['source']
   baseResult: GenerationResult
   proposedResult: GenerationResult
+  /** Optional 3–5 title options rendered as clickable chips so user picks one before Accept. */
+  titleSuggestions?: readonly string[]
+  /** Optional single-field text diff for non-session fields (e.g., `New` tab Song idea). */
+  ideaDiff?: {
+    before: string
+    after: string
+  }
   proposedIdea?: SongIdea
   summary?: string
+  /** Optional apply handler for edits outside the active Session (New / Rescue / Write wands). */
+  onApply?: (accepted: PendingSongChange) => void
 }
 
 interface ReviewChangesSheetProps {
@@ -23,17 +32,24 @@ function FieldDiffBlock({
   label,
   before,
   after,
+  grouped = false,
 }: {
   label: string
   before: string
   after: string
+  grouped?: boolean
 }) {
   const diff = useMemo(() => computeLineDiff(before, after), [before, after])
-  const changed = before !== after
-  if (!changed) return null
+  if (before === after) return null
 
   return (
-    <div className="space-y-1.5">
+    <div
+      className={
+        grouped
+          ? 'rounded-xl border border-line bg-ink-soft/40 p-3 space-y-1.5'
+          : 'space-y-1.5'
+      }
+    >
       <div className="text-xs font-semibold text-text-muted uppercase tracking-wide">
         {label}
       </div>
@@ -67,15 +83,57 @@ export function ReviewChangesSheet({
   onAccept,
   onReject,
 }: ReviewChangesSheetProps) {
+  const [titleSelectionState, setTitleSelectionState] = useState<{
+    changeId: string
+    title: string
+  } | null>(null)
+
   if (!change) return null
 
-  const { baseResult, proposedResult } = change
-  const hasTitleChange = baseResult.title !== proposedResult.title
+  const { baseResult, proposedResult, titleSuggestions, ideaDiff } = change
+  const hasTitleSuggestions = Boolean(titleSuggestions && titleSuggestions.length > 0)
+  const defaultTitle =
+    hasTitleSuggestions && titleSuggestions
+      ? titleSuggestions.includes(proposedResult.title)
+        ? proposedResult.title
+        : titleSuggestions[0]
+      : proposedResult.title
+
+  const effectiveProposedTitle =
+    titleSelectionState && titleSelectionState.changeId === change.id
+      ? titleSelectionState.title
+      : defaultTitle
+
+  const hasTitleChange =
+    baseResult.title !== effectiveProposedTitle || hasTitleSuggestions
+  const hasIdeaChange = Boolean(ideaDiff && ideaDiff.before !== ideaDiff.after)
   const hasLyricsChange = baseResult.lyrics !== proposedResult.lyrics
   const hasStyleChange = baseResult.stylePrompt !== proposedResult.stylePrompt
   const hasExcludeChange = baseResult.excludeStyles !== proposedResult.excludeStyles
-  const hasAnyChange =
-    hasTitleChange || hasLyricsChange || hasStyleChange || hasExcludeChange
+
+  const changedFieldCount = [
+    hasTitleChange,
+    hasIdeaChange,
+    hasLyricsChange,
+    hasStyleChange,
+    hasExcludeChange,
+  ].filter(Boolean).length
+
+  const isMultiField = changedFieldCount > 1
+
+  const handleAccept = () => {
+    const finalChange: PendingSongChange =
+      hasTitleSuggestions
+        ? {
+            ...change,
+            proposedResult: {
+              ...proposedResult,
+              title: effectiveProposedTitle,
+            },
+          }
+        : change
+    onAccept(finalChange)
+  }
 
   return (
     <div
@@ -88,12 +146,19 @@ export function ReviewChangesSheet({
         {/* Header */}
         <div className="flex items-start justify-between gap-3 px-4 py-3.5 border-b border-line shrink-0">
           <div className="min-w-0">
-            <h2
-              id="review-changes-title"
-              className="font-display text-lg font-semibold text-text leading-tight"
-            >
-              Review Changes
-            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2
+                id="review-changes-title"
+                className="font-display text-lg font-semibold text-text leading-tight"
+              >
+                Review Changes
+              </h2>
+              {isMultiField && (
+                <span className="rounded-full border border-mint/40 bg-mint/10 px-2 py-0.5 text-[10px] font-mono text-mint">
+                  {changedFieldCount} fields
+                </span>
+              )}
+            </div>
             <p className="text-xs text-amber mt-0.5 truncate">{change.label}</p>
             {change.summary && (
               <p className="text-xs text-text-muted mt-1 leading-relaxed">
@@ -113,38 +178,106 @@ export function ReviewChangesSheet({
 
         {/* Scrollable diff body */}
         <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
-          {!hasAnyChange ? (
+          {changedFieldCount === 0 ? (
             <div className="rounded-lg border border-line bg-ink-soft px-3 py-4 text-xs text-text-muted">
               No text differences detected between the current song and the proposed draft.
             </div>
           ) : (
             <>
               {hasTitleChange && (
+                <div
+                  className={
+                    isMultiField
+                      ? 'rounded-xl border border-line bg-ink-soft/40 p-3 space-y-2'
+                      : 'space-y-2'
+                  }
+                >
+                  <div className="text-xs font-semibold text-text-muted uppercase tracking-wide">
+                    Title
+                  </div>
+
+                  {hasTitleSuggestions && titleSuggestions && (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] text-text-muted">
+                        Choose a title to apply on Accept:
+                      </p>
+                      <div
+                        role="radiogroup"
+                        aria-label="Title suggestions"
+                        className="flex flex-wrap gap-1.5"
+                      >
+                        {titleSuggestions.map((candidate) => {
+                          const selected = candidate === effectiveProposedTitle
+                          return (
+                            <button
+                              key={candidate}
+                              type="button"
+                              role="radio"
+                              aria-checked={selected}
+                              onClick={() =>
+                                setTitleSelectionState({
+                                  changeId: change.id,
+                                  title: candidate,
+                                })
+                              }
+                              className={`inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                                selected
+                                  ? 'border-mint bg-mint/15 text-mint'
+                                  : 'border-line bg-ink text-text hover:border-amber'
+                              }`}
+                            >
+                              {selected && <Check className="h-3 w-3 shrink-0" />}
+                              <span>{candidate}</span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {baseResult.title !== effectiveProposedTitle && (
+                    <FieldDiffBlock
+                      label="Title Preview"
+                      before={baseResult.title}
+                      after={effectiveProposedTitle}
+                    />
+                  )}
+                </div>
+              )}
+
+              {hasIdeaChange && ideaDiff && (
                 <FieldDiffBlock
-                  label="Title"
-                  before={baseResult.title}
-                  after={proposedResult.title}
+                  label="Song Idea"
+                  before={ideaDiff.before}
+                  after={ideaDiff.after}
+                  grouped={isMultiField}
                 />
               )}
+
               {hasLyricsChange && (
                 <FieldDiffBlock
                   label="Lyrics"
                   before={baseResult.lyrics}
                   after={proposedResult.lyrics}
+                  grouped={isMultiField}
                 />
               )}
+
               {hasStyleChange && (
                 <FieldDiffBlock
                   label="Style Prompt"
                   before={baseResult.stylePrompt}
                   after={proposedResult.stylePrompt}
+                  grouped={isMultiField}
                 />
               )}
+
               {hasExcludeChange && (
                 <FieldDiffBlock
                   label="Exclude Styles"
                   before={baseResult.excludeStyles}
                   after={proposedResult.excludeStyles}
+                  grouped={isMultiField}
                 />
               )}
             </>
@@ -163,7 +296,7 @@ export function ReviewChangesSheet({
           </button>
           <button
             type="button"
-            onClick={() => onAccept(change)}
+            onClick={handleAccept}
             className="studio-btn-primary text-xs py-2 px-4"
           >
             <Check className="h-3.5 w-3.5" />

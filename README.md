@@ -2,21 +2,21 @@
 
 **Standalone, mobile-first Progressive Web App (PWA) for Suno AI songwriting pre-production, lyric rescue, and songwriting drafts.**
 
-Tagline turns rough song ideas into Suno-ready lyrics and front-loaded Style prompts through a multi-pass songwriting workflow, rescues weak or cliché-heavy lyrics while preserving structure and intent, and gives songwriters a local-first mobile studio with auto-saved drafts, Flow Check, Rhyme Helper, Boneyard scratchpad, Web Audio metronome, and voice memos.
+Tagline turns rough song ideas into Suno-ready lyrics and front-loaded Style prompts through a multi-pass songwriting workflow, rescues weak or cliché-heavy lyrics while preserving structure and intent, and gives songwriters a local-first mobile studio with contextual AI editing wands, auto-saved drafts, Flow Check, Rhyme Helper, Boneyard scratchpad, Web Audio metronome, and voice memos.
 
 ## Features
 
-- **New Song & Inspiration DNA:** Multi-pass generation (`inspiration` → `scenes` → `arc` → `draft` → `cliche` → `optimize` → `style`) with streaming progress, checkpoint/resume, Split-Model routing, Vibe Vault presets, multi-select Mood picker, and optional MusicBrainz/Deezer/Genius DNA enrichment.
-- **Lyric Rescue:** Targeted diagnosis and rewrite workflow with toggleable constraints (strict structure, tighten verses, rewrite chorus) and one-tap handoff from Songwriting Studio.
-- **2-Tab Session Workspace (`Lyrics & Style | Refine Chat`):** Editable Lyrics/Style/Exclude/Title with live local Suno character gauges and ad-lib-safe syllable-spread pills, compact `⋯ More` menu (`Export .tagline.json`, `Save vibe`, mode-aware `Regenerate`/`Re-rescue` & intake edit, Session Tags, Pass notes), interactive `Versions (N)` popover with per-version delete and `Keep current only` (plus automatic deduplication of legacy `Restored:` chains), unified collapsible **AI Review**, and a universal **Accept / Reject** Before/After Review Sheet for every AI rewrite.
-- **Songwriting Studio:** Hand-written drafts auto-saved to IndexedDB, one-tap Suno structure tags, Flow Check (syllables, outliers, cliché alerts), offline Rhyme Helper & syllable-grouped synonyms, Boneyard scratchpad, sample-accurate Web Audio metronome with Tap Tempo, and local `MediaRecorder` voice memos.
+- **New Song & Inspiration DNA:** Multi-pass generation (`inspiration` → `scenes` → `arc` → `draft` → `cliche` → `optimize` → `style`) with streaming progress, checkpoint/resume, Split-Model routing, Vibe Vault presets, multi-select Mood picker, optional MusicBrainz/Deezer/Genius DNA enrichment, and contextual `✨` wands on **Song idea** and **Title hint**.
+- **Lyric Rescue:** Targeted diagnosis and rewrite workflow with toggleable constraints (strict structure, tighten verses, rewrite chorus), direct **Open in Session** handoff (seeding `Original paste`), and contextual `✨` wands on **Title**, **Original lyrics**, **Original Style**, and **Original Exclude**.
+- **Single-Screen Session Workspace:** Clean scrollable editor for **Title**, **Lyrics** (with local Suno character gauges, ad-lib-safe syllable-spread pills, `Make more specific`, and `[Section] + Regen Section`), **Style Prompt**, and **Exclude Styles** — each with copy buttons and contextual **`✨` Field Wands**. Includes a single **`Refine whole song`** modal for coordinated cross-field edits, a compact `⋯ More` menu (`New blank session`, `Export .tagline.json`, `Save vibe`, mode-aware `Regenerate`/`Re-rescue` & intake edit, Session Tags, Pass notes), an interactive `Versions (N)` popover with per-version delete and `Keep current only` (plus automatic deduplication of legacy `Restored:` chains), upgraded **AI Review** (lyric critique, optional Style/Exclude rewrites, and 3–5 clickable Title ideas), and a universal **Accept / Reject** multi-field `Review Changes` sheet so nothing is silently overwritten.
+- **Songwriting Studio (`Write`):** Hand-written drafts auto-saved to IndexedDB, contextual `✨` wands on **Working title**, **Target genre / mood**, and **Lyrics**, one-tap Suno structure tags, Flow Check (syllables, outliers, cliché alerts), Datamuse-backed Rhyme Helper with one-tap word replacement & local syllable-grouped synonyms, Boneyard scratchpad, sample-accurate Web Audio metronome with Tap Tempo, local `MediaRecorder` voice memos, draft delete confirmation, live `Boneyard (N)` / `Memos (N)` count badges, and one-tap **Send to Lyric Rescue** / **Open in Session**.
 - **Local-First & Offline-Ready:** All sessions, drafts, voice memos, and API keys stay in IndexedDB (`tagline_pwa`) with portable `.tagline.json` backups, prompt-mode PWA updates, install prompt capture, persistent storage nudge, and bundled offline typography. No cloud sync.
 
 ## Architecture
 
 - **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, `vite-plugin-pwa` (prompt-mode updates), React Router
 - **Local Storage:** IndexedDB via Dexie (`tagline_pwa`) with portable `.tagline.json` export/import & universal backup
-- **Hosting & API Proxy:** Single Cloudflare Worker (`worker/index.ts`) serving both the SPA static assets and `/api/*` routes
+- **Hosting & API Proxy:** Single Cloudflare Worker (`worker/index.ts`) serving both the SPA static assets and `/api/*` routes (`/api/health`, `/api/rhymes`, `/api/dna/*`, `/api/nanogpt/*`)
 - **Testing & Linting:** Vitest, Testing Library, `happy-dom`, `fake-indexeddb`, `oxlint`
 
 ## Development

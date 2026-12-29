@@ -134,7 +134,7 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     await user.type(newIdeaBox, 'My active new song draft')
 
     await user.click(screen.getByRole('button', { name: 'Rescue' }))
-    const rescueLyricsBox = screen.getByLabelText(/Original lyrics/i)
+    const rescueLyricsBox = screen.getByRole('textbox', { name: /Original lyrics/i })
     await user.click(rescueLyricsBox)
     await user.paste('[Verse 1] My active rescue paste that should stay safe here')
 
@@ -152,7 +152,7 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     expect(screen.getByLabelText('Song idea')).toHaveValue('My active new song draft')
 
     await user.click(screen.getByRole('button', { name: 'Rescue' }))
-    expect(screen.getByLabelText(/Original lyrics/i)).toHaveValue(
+    expect(screen.getByRole('textbox', { name: /Original lyrics/i })).toHaveValue(
       '[Verse 1] My active rescue paste that should stay safe here',
     )
   })
@@ -236,7 +236,7 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     await waitFor(() => {
       expect(screen.getByLabelText('Title (optional)')).toHaveValue('Harbor Line')
     })
-    expect(screen.getByLabelText(/Original lyrics/i)).toHaveValue(
+    expect(screen.getByRole('textbox', { name: /Original lyrics/i })).toHaveValue(
       '[Verse 1]\nCold coffee by the window glass and ferry horns outside',
     )
     expect(screen.getByLabelText('Original Style (optional)')).toHaveValue(
@@ -244,7 +244,7 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     )
   })
 
-  it('renders simplified 2-tab Session workspace and mode-aware More menu without removed UI', async () => {
+  it('renders single-screen Session workspace with field wands and mode-aware More menu without removed UI', async () => {
     const user = userEvent.setup()
     await upsertSession({
       id: 'meta-sess-1',
@@ -292,23 +292,23 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     await user.click(screen.getByRole('button', { name: 'Freight Line' }))
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Lyrics & Style' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Refine whole song' })).toBeInTheDocument()
     })
-    expect(screen.getByRole('button', { name: 'Refine Chat' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'AI Review' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'AI wand for Song title' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'AI wand for Lyrics' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'AI wand for Style Prompt' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'AI wand for Exclude Styles' })).toBeInTheDocument()
 
-    // Removed features must be absent
+    // Removed features must be absent (including the old Refine Chat tab bar)
+    expect(screen.queryByRole('button', { name: 'Lyrics & Style' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Refine Chat' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Share Suno Pack/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /A\/B test/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Lines & Locks/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Diff$/i })).not.toBeInTheDocument()
     expect(screen.queryByText(/Takes & Links/i)).not.toBeInTheDocument()
     expect(screen.queryByLabelText(/Suno feedback notes/i)).not.toBeInTheDocument()
-
-    // Refine Chat copy should not mention locked lines or Suno feedback notes
-    await user.click(screen.getByRole('button', { name: 'Refine Chat' }))
-    expect(screen.queryByText(/locked lines/i)).not.toBeInTheDocument()
-    expect(screen.queryByText(/Suno feedback notes/i)).not.toBeInTheDocument()
 
     // Open More menu for New mode labels + Tags + Pass notes
     await user.click(screen.getByRole('button', { name: 'More actions' }))
@@ -591,16 +591,17 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     expect(screen.getByRole('button', { name: 'Apply selected (0)' })).toBeDisabled()
   })
 
-  it('supports Refine Chat with and without AI Review context toggle', async () => {
+  it('opens Refine whole song modal and submits direction from single-screen Session', async () => {
     const user = userEvent.setup()
-    const onSendChat = vi.fn<(message: string, label?: string) => Promise<string>>(
-      async () => 'Proposed rewrite ready.',
+    const onRefineWholeSong = vi.fn<(message: string, label?: string) => Promise<string>>(
+      async () => 'Proposed coordinated edits ready.',
     )
+    const onApplyReviewSelection = vi.fn(async () => {})
 
     render(
       <ResultsWorkspace
         session={{
-          id: 'sess-review-chat',
+          id: 'sess-whole-song',
           createdAt: '2026-12-28T00:00:00.000Z',
           updatedAt: '2026-12-28T00:00:00.000Z',
           idea: { rawIdea: 'Late train home', mode: 'generate' },
@@ -630,40 +631,41 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
         onMakeMoreSpecific={async () => {}}
         onRegenerateSection={async () => {}}
         onRunJudge={async () => {}}
-        onSendChat={onSendChat}
+        onRefineWholeSong={onRefineWholeSong}
+        onApplyReviewSelection={onApplyReviewSelection}
         onRegeneratePrompt={() => {}}
         onEditAsNewIdea={() => {}}
         busyAction={null}
       />,
     )
 
-    // Uncheck second suggestion on Lyrics & Style tab; selection should persist into Refine Chat
+    expect(screen.queryByRole('button', { name: 'Refine Chat' })).not.toBeInTheDocument()
+
+    // Uncheck second suggestion and click Apply selected (1)
     const checkboxes = screen.getAllByRole('checkbox')
     await user.click(checkboxes[1])
+    await user.click(screen.getByRole('button', { name: 'Apply selected (1)' }))
+    expect(onApplyReviewSelection).toHaveBeenCalledWith({
+      fixes: ['Replace neon lights cliché'],
+      styleRewrite: undefined,
+      excludeRewrite: undefined,
+      pickedTitle: undefined,
+      titleSuggestions: undefined,
+    })
 
-    // Switch to Refine Chat tab
-    await user.click(screen.getByRole('button', { name: 'Refine Chat' }))
-    const toggle = screen.getByRole('button', { name: /Include AI Review \(1 selected\)/i })
-    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    // Open Refine whole song modal and submit direction
+    await user.click(screen.getByRole('button', { name: 'Refine whole song' }))
+    expect(screen.getByRole('dialog', { name: 'Refine whole song' })).toBeInTheDocument()
+    await user.type(
+      screen.getByLabelText('Whole song direction'),
+      'Make the whole track darker and more stripped-back',
+    )
+    await user.click(screen.getByRole('button', { name: 'Review edits' }))
 
-    // Send WITHOUT AI Review context (custom prompt only)
-    const input = screen.getByRole('textbox', { name: 'Refinement chat message' })
-    await user.type(input, 'Make verse 1 punchier')
-    await user.click(screen.getByRole('button', { name: 'Send to Tagline' }))
-
-    expect(onSendChat).toHaveBeenCalledTimes(1)
-    expect(onSendChat).toHaveBeenLastCalledWith('Make verse 1 punchier', 'Refine Chat rewrite')
-
-    // Enable AI Review toggle and send WITH empty text box
-    await user.click(toggle)
-    expect(toggle).toHaveAttribute('aria-pressed', 'true')
-    const sendBtn = screen.getByRole('button', { name: 'Send to Tagline' })
-    expect(sendBtn).toBeEnabled()
-    await user.click(sendBtn)
-
-    expect(onSendChat).toHaveBeenCalledTimes(2)
-    expect(onSendChat.mock.calls[1][0]).toContain('1. Replace neon lights cliché')
-    expect(onSendChat.mock.calls[1][0]).not.toContain('Sharpen chorus hook')
+    expect(onRefineWholeSong).toHaveBeenCalledWith(
+      'Make the whole track darker and more stripped-back',
+      'Refine whole song',
+    )
   })
 
   it('preserves prior session when starting New blank session and skips persisting empty rows', async () => {
@@ -760,7 +762,7 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     expect(openBtn).toBeDisabled()
 
     await user.type(screen.getByLabelText('Title (optional)'), 'Corner Booth')
-    const lyricsBox = screen.getByLabelText(/Original lyrics/i)
+    const lyricsBox = screen.getByRole('textbox', { name: /Original lyrics/i })
     await user.click(lyricsBox)
     await user.paste('[Verse 1]\nShort paste under forty chars')
 

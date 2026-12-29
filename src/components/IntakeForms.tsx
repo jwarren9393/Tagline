@@ -11,6 +11,15 @@ import {
   X,
 } from 'lucide-react'
 import { AutoGrowTextarea } from '@/components/AutoGrowTextarea'
+import {
+  FieldWandSheet,
+  WandButton,
+  type FieldWandRequest,
+} from '@/components/FieldWandSheet'
+import {
+  ReviewChangesSheet,
+  type PendingSongChange,
+} from '@/components/ReviewChangesSheet'
 import { VibeVaultSheet } from '@/components/VibeVaultSheet'
 import { genreById, genresOrdered, moodsOrdered } from '@/data/genreTemplates'
 import { getSettings, saveSettings } from '@/db/taglineDb'
@@ -64,6 +73,7 @@ interface NewSongIntakeProps {
   onReset?: () => void
   onSubmit: () => void
   running: boolean
+  onProposeChange?: (change: PendingSongChange) => void
   onExtractDna?: (params: {
     artist: string
     song: string
@@ -77,6 +87,7 @@ export function NewSongIntake({
   onReset,
   onSubmit,
   running,
+  onProposeChange,
   onExtractDna,
 }: NewSongIntakeProps) {
   const selectedMoods = idea.moods ?? []
@@ -86,6 +97,16 @@ export function NewSongIntake({
   const [vibeVaultOpen, setVibeVaultOpen] = useState(false)
   const [dnaBusy, setDnaBusy] = useState(false)
   const [dnaError, setDnaError] = useState<string | null>(null)
+  const [wandRequest, setWandRequest] = useState<FieldWandRequest | null>(null)
+  const [localPendingChange, setLocalPendingChange] = useState<PendingSongChange | null>(null)
+
+  const handlePropose = (change: PendingSongChange) => {
+    if (onProposeChange) {
+      onProposeChange(change)
+      return
+    }
+    setLocalPendingChange(change)
+  }
 
   useEffect(() => {
     let active = true
@@ -217,9 +238,31 @@ export function NewSongIntake({
       </div>
 
       <div className="space-y-1.5">
-        <label htmlFor="new-raw-idea" className="block text-xs font-medium text-text">
-          Song idea
-        </label>
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="new-raw-idea" className="block text-xs font-medium text-text">
+            Song idea
+          </label>
+          <WandButton
+            label="Song idea"
+            disabled={running}
+            onClick={() =>
+              setWandRequest({
+                field: 'idea',
+                label: 'Song idea',
+                currentValue: idea.rawIdea,
+                context: {
+                  title: idea.titleHint,
+                  genreLabel: idea.genre?.label,
+                  moods: idea.moods,
+                  targetBpm: idea.targetBpm,
+                  referenceVibes: idea.referenceVibes,
+                  constraints: idea.constraints,
+                },
+                onApplyValue: (nextVal) => onChange({ ...idea, rawIdea: nextVal }),
+              })
+            }
+          />
+        </div>
         <AutoGrowTextarea
           id="new-raw-idea"
           minRows={3}
@@ -230,9 +273,30 @@ export function NewSongIntake({
       </div>
 
       <div className="space-y-1.5">
-        <label htmlFor="new-title-hint" className="block text-xs font-medium text-text-muted">
-          Title hint (optional)
-        </label>
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="new-title-hint" className="block text-xs font-medium text-text-muted">
+            Title hint (optional)
+          </label>
+          <WandButton
+            label="Title hint"
+            disabled={running}
+            onClick={() =>
+              setWandRequest({
+                field: 'title',
+                label: 'Title hint',
+                currentValue: idea.titleHint ?? '',
+                context: {
+                  idea: idea.rawIdea,
+                  genreLabel: idea.genre?.label,
+                  moods: idea.moods,
+                  referenceVibes: idea.referenceVibes,
+                  constraints: idea.constraints,
+                },
+                onApplyValue: (nextVal) => onChange({ ...idea, titleHint: nextVal }),
+              })
+            }
+          />
+        </div>
         <input
           id="new-title-hint"
           value={idea.titleHint ?? ''}
@@ -592,6 +656,23 @@ export function NewSongIntake({
           moods: idea.moods,
         }}
       />
+
+      <FieldWandSheet
+        request={wandRequest}
+        onClose={() => setWandRequest(null)}
+        onProposeChange={handlePropose}
+      />
+
+      {!onProposeChange && (
+        <ReviewChangesSheet
+          change={localPendingChange}
+          onAccept={(accepted) => {
+            accepted.onApply?.(accepted)
+            setLocalPendingChange(null)
+          }}
+          onReject={() => setLocalPendingChange(null)}
+        />
+      )}
     </div>
   )
 }
@@ -601,6 +682,7 @@ interface RescueIntakeProps {
   onChange: (next: SongIdea) => void
   onSubmit: () => void
   onOpenInSession?: () => void
+  onProposeChange?: (change: PendingSongChange) => void
   running: boolean
 }
 
@@ -609,8 +691,20 @@ export function RescueIntake({
   onChange,
   onSubmit,
   onOpenInSession,
+  onProposeChange,
   running,
 }: RescueIntakeProps) {
+  const [wandRequest, setWandRequest] = useState<FieldWandRequest | null>(null)
+  const [localPendingChange, setLocalPendingChange] = useState<PendingSongChange | null>(null)
+
+  const handlePropose = (change: PendingSongChange) => {
+    if (onProposeChange) {
+      onProposeChange(change)
+      return
+    }
+    setLocalPendingChange(change)
+  }
+
   const rescue: LyricRescueInput = idea.rescue ?? {
     title: '',
     lyrics: '',
@@ -646,9 +740,30 @@ export function RescueIntake({
       </p>
 
       <div className="space-y-1.5">
-        <label htmlFor="rescue-title" className="block text-xs font-medium text-text-muted">
-          Title (optional)
-        </label>
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="rescue-title" className="block text-xs font-medium text-text-muted">
+            Title (optional)
+          </label>
+          <WandButton
+            label="Rescue title"
+            disabled={running}
+            onClick={() =>
+              setWandRequest({
+                field: 'title',
+                label: 'Rescue Title',
+                currentValue: rescue.title ?? '',
+                context: {
+                  lyrics: rescue.lyrics,
+                  stylePrompt: rescue.stylePrompt,
+                  excludeStyles: rescue.excludeStyles,
+                  idea: rescue.creatorNotes,
+                  targetBpm: rescue.targetBpm ?? idea.targetBpm,
+                },
+                onApplyValue: (nextVal) => updateRescue({ title: nextVal }),
+              })
+            }
+          />
+        </div>
         <input
           id="rescue-title"
           value={rescue.title ?? ''}
@@ -704,9 +819,30 @@ export function RescueIntake({
           <label htmlFor="rescue-lyrics" className="text-xs font-medium text-text">
             Original lyrics
           </label>
-          <span className={`text-[11px] font-mono ${canSubmit ? 'text-mint' : 'text-text-muted'}`}>
-            {lyricsLen}/40+ chars
-          </span>
+          <div className="flex items-center gap-2">
+            <span className={`text-[11px] font-mono ${canSubmit ? 'text-mint' : 'text-text-muted'}`}>
+              {lyricsLen}/40+ chars
+            </span>
+            <WandButton
+              label="Original lyrics"
+              disabled={running}
+              onClick={() =>
+                setWandRequest({
+                  field: 'lyrics',
+                  label: 'Original lyrics',
+                  currentValue: rescue.lyrics,
+                  context: {
+                    title: rescue.title,
+                    stylePrompt: rescue.stylePrompt,
+                    excludeStyles: rescue.excludeStyles,
+                    idea: rescue.creatorNotes,
+                    targetBpm: rescue.targetBpm ?? idea.targetBpm,
+                  },
+                  onApplyValue: (nextVal) => updateRescue({ lyrics: nextVal }),
+                })
+              }
+            />
+          </div>
         </div>
         <AutoGrowTextarea
           id="rescue-lyrics"
@@ -720,9 +856,30 @@ export function RescueIntake({
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div className="space-y-1.5">
-          <label htmlFor="rescue-style" className="block text-xs font-medium text-text-muted">
-            Original Style (optional)
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="rescue-style" className="block text-xs font-medium text-text-muted">
+              Original Style (optional)
+            </label>
+            <WandButton
+              label="Original Style"
+              disabled={running}
+              onClick={() =>
+                setWandRequest({
+                  field: 'style',
+                  label: 'Original Style',
+                  currentValue: rescue.stylePrompt ?? '',
+                  context: {
+                    title: rescue.title,
+                    lyrics: rescue.lyrics,
+                    excludeStyles: rescue.excludeStyles,
+                    idea: rescue.creatorNotes,
+                    targetBpm: rescue.targetBpm ?? idea.targetBpm,
+                  },
+                  onApplyValue: (nextVal) => updateRescue({ stylePrompt: nextVal }),
+                })
+              }
+            />
+          </div>
           <AutoGrowTextarea
             id="rescue-style"
             minRows={2}
@@ -732,9 +889,29 @@ export function RescueIntake({
           />
         </div>
         <div className="space-y-1.5">
-          <label htmlFor="rescue-exclude" className="block text-xs font-medium text-text-muted">
-            Original Exclude (optional)
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="rescue-exclude" className="block text-xs font-medium text-text-muted">
+              Original Exclude (optional)
+            </label>
+            <WandButton
+              label="Original Exclude"
+              disabled={running}
+              onClick={() =>
+                setWandRequest({
+                  field: 'exclude',
+                  label: 'Original Exclude',
+                  currentValue: rescue.excludeStyles ?? '',
+                  context: {
+                    title: rescue.title,
+                    lyrics: rescue.lyrics,
+                    stylePrompt: rescue.stylePrompt,
+                    idea: rescue.creatorNotes,
+                  },
+                  onApplyValue: (nextVal) => updateRescue({ excludeStyles: nextVal }),
+                })
+              }
+            />
+          </div>
           <AutoGrowTextarea
             id="rescue-exclude"
             minRows={2}
@@ -766,6 +943,23 @@ export function RescueIntake({
           </button>
         )}
       </div>
+
+      <FieldWandSheet
+        request={wandRequest}
+        onClose={() => setWandRequest(null)}
+        onProposeChange={handlePropose}
+      />
+
+      {!onProposeChange && (
+        <ReviewChangesSheet
+          change={localPendingChange}
+          onAccept={(accepted) => {
+            accepted.onApply?.(accepted)
+            setLocalPendingChange(null)
+          }}
+          onReject={() => setLocalPendingChange(null)}
+        />
+      )}
     </div>
   )
 }

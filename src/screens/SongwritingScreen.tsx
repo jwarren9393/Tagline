@@ -20,6 +20,15 @@ import {
   X,
 } from 'lucide-react'
 import { AutoGrowTextarea } from '@/components/AutoGrowTextarea'
+import {
+  FieldWandSheet,
+  WandButton,
+  type FieldWandRequest,
+} from '@/components/FieldWandSheet'
+import {
+  ReviewChangesSheet,
+  type PendingSongChange,
+} from '@/components/ReviewChangesSheet'
 import { ClicheDetector } from '@/services/clicheDetector'
 import {
   createBlankDraft,
@@ -57,6 +66,7 @@ import type { SongwritingDraft, VoiceMemoRecord } from '@/types/tagline'
 export interface SongwritingScreenProps {
   onRecordingChange?: (recording: boolean) => void
   metronomeToggleSignal?: number
+  onProposeChange?: (change: PendingSongChange) => void
   onSendToRescue?: (payload: {
     title: string
     lyrics: string
@@ -83,6 +93,7 @@ function beatsForSignature(sig: TimeSignature): number {
 export function SongwritingScreen({
   onRecordingChange,
   metronomeToggleSignal = 0,
+  onProposeChange,
   onSendToRescue,
   onOpenInSession,
 }: SongwritingScreenProps) {
@@ -90,6 +101,16 @@ export function SongwritingScreen({
   const [activeDraft, setActiveDraft] = useState<SongwritingDraft | null>(null)
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle')
   const [loading, setLoading] = useState(true)
+  const [wandRequest, setWandRequest] = useState<FieldWandRequest | null>(null)
+  const [localPendingChange, setLocalPendingChange] = useState<PendingSongChange | null>(null)
+
+  const handlePropose = (change: PendingSongChange) => {
+    if (onProposeChange) {
+      onProposeChange(change)
+      return
+    }
+    setLocalPendingChange(change)
+  }
 
   // Modal sheets
   const [openSheet, setOpenSheet] = useState<StudioSheet>(null)
@@ -732,9 +753,27 @@ export function SongwritingScreen({
       {/* Working title & Target genre / mood */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         <div className="space-y-1">
-          <label htmlFor="write-title" className="block text-[11px] font-medium text-text-muted">
-            Working title
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="write-title" className="block text-[11px] font-medium text-text-muted">
+              Working title
+            </label>
+            <WandButton
+              label="Working title"
+              onClick={() =>
+                setWandRequest({
+                  field: 'title',
+                  label: 'Working title',
+                  currentValue: activeDraft.title,
+                  context: {
+                    lyrics: activeDraft.lyrics,
+                    stylePrompt: activeDraft.targetGenreMood,
+                    targetBpm: bpm,
+                  },
+                  onApplyValue: (nextVal) => updateActiveDraft({ title: nextVal }),
+                })
+              }
+            />
+          </div>
           <input
             id="write-title"
             type="text"
@@ -746,9 +785,27 @@ export function SongwritingScreen({
           />
         </div>
         <div className="space-y-1">
-          <label htmlFor="write-genre-mood" className="block text-[11px] font-medium text-text-muted">
-            Target genre / mood
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="write-genre-mood" className="block text-[11px] font-medium text-text-muted">
+              Target genre / mood
+            </label>
+            <WandButton
+              label="Target genre / mood"
+              onClick={() =>
+                setWandRequest({
+                  field: 'style',
+                  label: 'Target genre / mood',
+                  currentValue: activeDraft.targetGenreMood ?? '',
+                  context: {
+                    title: activeDraft.title,
+                    lyrics: activeDraft.lyrics,
+                    targetBpm: bpm,
+                  },
+                  onApplyValue: (nextVal) => updateActiveDraft({ targetGenreMood: nextVal }),
+                })
+              }
+            />
+          </div>
           <input
             id="write-genre-mood"
             type="text"
@@ -858,15 +915,39 @@ export function SongwritingScreen({
       </div>
 
       {/* Lyrics editor */}
-      <textarea
-        ref={lyricsRef}
-        aria-label="Draft lyrics"
-        rows={10}
-        value={activeDraft.lyrics}
-        onChange={(e) => updateActiveDraft({ lyrics: e.target.value })}
-        placeholder="[Verse 1]&#10;Write your verses, hooks, and ad-libs here…"
-        className="studio-input font-mono text-xs leading-relaxed"
-      />
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="write-lyrics" className="text-[11px] font-medium text-text-muted">
+            Lyrics
+          </label>
+          <WandButton
+            label="Draft lyrics"
+            onClick={() =>
+              setWandRequest({
+                field: 'lyrics',
+                label: 'Draft lyrics',
+                currentValue: activeDraft.lyrics,
+                context: {
+                  title: activeDraft.title,
+                  stylePrompt: activeDraft.targetGenreMood,
+                  targetBpm: bpm,
+                },
+                onApplyValue: (nextVal) => updateActiveDraft({ lyrics: nextVal }),
+              })
+            }
+          />
+        </div>
+        <textarea
+          id="write-lyrics"
+          ref={lyricsRef}
+          aria-label="Draft lyrics"
+          rows={10}
+          value={activeDraft.lyrics}
+          onChange={(e) => updateActiveDraft({ lyrics: e.target.value })}
+          placeholder="[Verse 1]&#10;Write your verses, hooks, and ad-libs here…"
+          className="studio-input font-mono text-xs leading-relaxed"
+        />
+      </div>
 
       {/* Send to Tagline Pipeline card */}
       <section className="rounded-xl border border-line bg-ink-elevated p-4 space-y-2.5">
@@ -1421,6 +1502,22 @@ export function SongwritingScreen({
             </div>
           </div>
         </div>
+      )}
+      <FieldWandSheet
+        request={wandRequest}
+        onClose={() => setWandRequest(null)}
+        onProposeChange={handlePropose}
+      />
+
+      {!onProposeChange && (
+        <ReviewChangesSheet
+          change={localPendingChange}
+          onAccept={(accepted) => {
+            accepted.onApply?.(accepted)
+            setLocalPendingChange(null)
+          }}
+          onReject={() => setLocalPendingChange(null)}
+        />
       )}
     </div>
   )

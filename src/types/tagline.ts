@@ -149,6 +149,9 @@ export interface LlmJudgeSummary {
   readonly summary: string
   readonly strengths: readonly string[]
   readonly fixes: readonly string[]
+  readonly styleRewrite?: string
+  readonly excludeRewrite?: string
+  readonly titleSuggestions?: readonly string[]
   readonly ranAt: string
 }
 

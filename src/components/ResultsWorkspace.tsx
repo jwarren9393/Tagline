@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   BookmarkPlus,
-  Check,
   ChevronDown,
   Copy,
   Download,
@@ -11,7 +10,7 @@ import {
   Plus,
   Redo2,
   RefreshCw,
-  Send,
+  Sparkles,
   Tag,
   Trash2,
   Undo2,
@@ -19,7 +18,16 @@ import {
   X,
 } from 'lucide-react'
 import { AutoGrowTextarea } from '@/components/AutoGrowTextarea'
-import { EvalPanel } from '@/components/EvalPanel'
+import { EvalPanel, type ReviewApplySelection } from '@/components/EvalPanel'
+import {
+  FieldWandSheet,
+  WandButton,
+  type FieldWandRequest,
+} from '@/components/FieldWandSheet'
+import {
+  ReviewChangesSheet,
+  type PendingSongChange,
+} from '@/components/ReviewChangesSheet'
 import {
   downloadTextFile,
   encodeSessionFile,
@@ -27,7 +35,6 @@ import {
 } from '@/backup/exportService'
 import { db } from '@/db/taglineDb'
 import { extractSectionTags } from '@/services/diffService'
-import { buildJudgeRefineMessage, normalizeJudgeItems } from '@/services/llmJudge'
 import { SunoLimits, type SunoCharGauge } from '@/services/sunoLimits'
 import { SyllableAnalyzer } from '@/services/syllableAnalyzer'
 import type {
@@ -55,14 +62,14 @@ interface ResultsWorkspaceProps {
   onMakeMoreSpecific: () => Promise<void>
   onRegenerateSection: (sectionTag: string) => Promise<void>
   onRunJudge: () => Promise<void>
-  onSendChat: (message: string, label?: string) => Promise<string>
+  onRefineWholeSong: (message: string, label?: string) => Promise<string>
+  onApplyReviewSelection?: (selection: ReviewApplySelection) => Promise<void>
+  onProposeChange?: (change: PendingSongChange) => void
   onRegeneratePrompt: (idea: SongIdea) => void
   onEditAsNewIdea: (idea: SongIdea) => void
   onNewBlankSession?: () => void
   busyAction: string | null
 }
-
-type ResultSubTab = 'editor' | 'chat'
 
 function GaugePill({ gauge }: { gauge: SunoCharGauge }) {
   const color =
@@ -103,7 +110,9 @@ export function ResultsWorkspace({
   onMakeMoreSpecific,
   onRegenerateSection,
   onRunJudge,
-  onSendChat,
+  onRefineWholeSong,
+  onApplyReviewSelection,
+  onProposeChange,
   onRegeneratePrompt,
   onEditAsNewIdea,
   onNewBlankSession,
@@ -114,64 +123,20 @@ export function ResultsWorkspace({
   const tags = session.tags ?? []
   const isRescue = idea.mode === 'rescue' || Boolean(idea.rescue)
 
-  const [tab, setTab] = useState<ResultSubTab>('editor')
   const [moreOpen, setMoreOpen] = useState(false)
   const [versionsOpen, setVersionsOpen] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [sectionTag, setSectionTag] = useState<string>('')
-  const [chatInput, setChatInput] = useState('')
-  const [chatReply, setChatReply] = useState<string | null>(null)
-  const [includeReviewInChat, setIncludeReviewInChat] = useState(false)
   const [tagInput, setTagInput] = useState('')
 
-  const judgeFixes = useMemo(
-    () => normalizeJudgeItems(result.llmJudge?.fixes),
-    [result.llmJudge?.fixes],
-  )
+  // Contextual AI Wand state
+  const [wandRequest, setWandRequest] = useState<FieldWandRequest | null>(null)
+  const [localPendingChange, setLocalPendingChange] = useState<PendingSongChange | null>(null)
 
-  const fixSelectionKey = `${session.id}:${result.llmJudge?.ranAt ?? ''}:${judgeFixes.length}`
-  const [fixSelectionState, setFixSelectionState] = useState<{
-    key: string
-    indices: number[]
-  }>(() => ({ key: fixSelectionKey, indices: judgeFixes.map((_, i) => i) }))
-
-  const selectedFixIndices = useMemo(
-    () =>
-      fixSelectionState.key === fixSelectionKey
-        ? fixSelectionState.indices
-        : judgeFixes.map((_, i) => i),
-    [fixSelectionState, fixSelectionKey, judgeFixes],
-  )
-
-  const selectedFixItems = useMemo(() => {
-    const selectedSet = new Set(selectedFixIndices)
-    return judgeFixes.filter((_, i) => selectedSet.has(i))
-  }, [judgeFixes, selectedFixIndices])
-
-  function handleToggleFix(index: number): void {
-    const base =
-      fixSelectionState.key === fixSelectionKey
-        ? fixSelectionState.indices
-        : judgeFixes.map((_, i) => i)
-    const next = base.includes(index)
-      ? base.filter((i) => i !== index)
-      : [...base, index].sort((a, b) => a - b)
-    setFixSelectionState({ key: fixSelectionKey, indices: next })
-  }
-
-  function handleSetAllFixes(selected: boolean): void {
-    setFixSelectionState({
-      key: fixSelectionKey,
-      indices: selected ? judgeFixes.map((_, i) => i) : [],
-    })
-  }
-
-  async function handleApplySelectedFixes(fixes: string[]): Promise<void> {
-    if (fixes.length === 0 || busyAction) return
-    const prompt = buildJudgeRefineMessage(fixes)
-    const reply = await onSendChat(prompt, 'Apply AI Review suggestions')
-    if (reply) setChatReply(reply)
-  }
+  // Compact "Refine whole song" modal
+  const [wholeSongOpen, setWholeSongOpen] = useState(false)
+  const [wholeSongPrompt, setWholeSongPrompt] = useState('')
+  const [wholeSongError, setWholeSongError] = useState<string | null>(null)
 
   const moreMenuRef = useRef<HTMLDivElement | null>(null)
   const versionsMenuRef = useRef<HTMLDivElement | null>(null)
@@ -214,6 +179,44 @@ export function ResultsWorkspace({
   const showNotice = (msg: string) => {
     setNotice(msg)
     setTimeout(() => setNotice((curr) => (curr === msg ? null : curr)), 2600)
+  }
+
+  function proposeChange(change: PendingSongChange): void {
+    if (onProposeChange) {
+      onProposeChange(change)
+      return
+    }
+    setLocalPendingChange(change)
+  }
+
+  function openSessionWand(field: 'title' | 'lyrics' | 'style' | 'exclude', label: string): void {
+    const currentValue =
+      field === 'title'
+        ? result.title
+        : field === 'lyrics'
+          ? result.lyrics
+          : field === 'style'
+            ? result.stylePrompt
+            : result.excludeStyles
+
+    setWandRequest({
+      field,
+      label,
+      currentValue,
+      baseResult: result,
+      context: {
+        title: result.title,
+        lyrics: result.lyrics,
+        stylePrompt: result.stylePrompt,
+        excludeStyles: result.excludeStyles,
+        idea: idea.rawIdea,
+        genreLabel: idea.genre?.label,
+        moods: idea.moods,
+        targetBpm: idea.targetBpm,
+        referenceVibes: idea.referenceVibes,
+        constraints: idea.constraints,
+      },
+    })
   }
 
   async function copyField(label: string, text: string): Promise<void> {
@@ -263,19 +266,47 @@ export function ResultsWorkspace({
     onUpdateMeta?.({ tags: tags.filter((t) => t !== target) })
   }
 
-  const canSendChat =
-    !busyAction &&
-    (chatInput.trim().length > 0 || (includeReviewInChat && selectedFixItems.length > 0))
+  async function handleWholeSongSubmit(): Promise<void> {
+    const trimmed = wholeSongPrompt.trim()
+    if (!trimmed || busyAction) return
+    setWholeSongError(null)
+    try {
+      await onRefineWholeSong(trimmed, 'Refine whole song')
+      setWholeSongPrompt('')
+      setWholeSongOpen(false)
+    } catch (err) {
+      setWholeSongError(err instanceof Error ? err.message : 'Whole-song refinement failed.')
+    }
+  }
 
-  async function handleChatSubmit(): Promise<void> {
-    if (!canSendChat) return
-    const useReview = includeReviewInChat && selectedFixItems.length > 0
-    const msg = useReview
-      ? buildJudgeRefineMessage(selectedFixItems, chatInput)
-      : chatInput.trim()
-    const reply = await onSendChat(msg, 'Refine Chat rewrite')
-    if (reply) setChatReply(reply)
-    setChatInput('')
+  async function handleApplyReview(selection: ReviewApplySelection): Promise<void> {
+    if (onApplyReviewSelection) {
+      await onApplyReviewSelection(selection)
+      return
+    }
+    // Fallback if parent didn't pass onApplyReviewSelection
+    const proposedResult: GenerationResult = {
+      ...result,
+      ...(selection.styleRewrite ? { stylePrompt: selection.styleRewrite } : {}),
+      ...(selection.excludeRewrite ? { excludeStyles: selection.excludeRewrite } : {}),
+      ...(selection.pickedTitle ? { title: selection.pickedTitle } : {}),
+    }
+    if (selection.fixes.length === 0) {
+      proposeChange({
+        id: `review_${Date.now()}`,
+        label: 'Apply AI Review changes',
+        source: 'refine',
+        baseResult: result,
+        proposedResult,
+        titleSuggestions: selection.titleSuggestions,
+      })
+      return
+    }
+    const bullets = selection.fixes.map((f, i) => `${i + 1}. ${f}`).join('\n')
+    await onRefineWholeSong(
+      `Apply these AI Review suggestions:\n${bullets}`,
+      'Apply AI Review suggestions',
+    )
   }
 
   return (
@@ -289,7 +320,7 @@ export function ResultsWorkspace({
         </div>
       )}
 
-      {/* Compact Session header: Title + Copy | Undo/Redo | Versions | ⋯ More */}
+      {/* Compact Session header: Title + Wand + Copy | Undo/Redo | Versions | ⋯ More */}
       <section className="rounded-xl border border-line bg-ink-elevated p-3.5 space-y-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex-1 min-w-[180px] flex items-center gap-1.5">
@@ -299,6 +330,12 @@ export function ResultsWorkspace({
               onChange={(e) => onUpdateResult({ ...result, title: e.target.value })}
               placeholder="Song title"
               className="studio-input font-display text-lg font-semibold py-1.5"
+            />
+            <WandButton
+              label="Song title"
+              disabled={Boolean(busyAction)}
+              onClick={() => openSessionWand('title', 'Title')}
+              className="h-9 w-9"
             />
             <button
               type="button"
@@ -355,6 +392,7 @@ export function ResultsWorkspace({
                     <ul className="max-h-64 overflow-y-auto space-y-1">
                       {versions.map((v, i) => {
                         const isCurrent =
+                          v.title === result.title &&
                           v.lyrics === result.lyrics &&
                           v.stylePrompt === result.stylePrompt &&
                           v.excludeStyles === result.excludeStyles
@@ -558,259 +596,310 @@ export function ResultsWorkspace({
             </div>
           </div>
         </div>
+
+        {/* Single cross-field holistic edit trigger */}
+        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-line/60">
+          <p className="text-[11px] text-text-muted">
+            Use field ✨ wands for targeted edits, or refine across the whole track.
+          </p>
+          <button
+            type="button"
+            disabled={Boolean(busyAction)}
+            onClick={() => {
+              setWholeSongError(null)
+              setWholeSongOpen(true)
+            }}
+            className="studio-btn-outline text-xs py-1.5 px-3 shrink-0 border-amber/50 text-amber hover:bg-amber/10"
+          >
+            {busyAction === 'chat' ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="h-3.5 w-3.5" />
+            )}
+            Refine whole song
+          </button>
+        </div>
       </section>
 
-      {/* 2-tab workspace: Lyrics & Style | Refine Chat */}
-      <div className="grid grid-cols-2 gap-1 rounded-xl border border-line bg-ink-elevated p-1">
-        {(
-          [
-            { id: 'editor', label: 'Lyrics & Style' },
-            { id: 'chat', label: 'Refine Chat' },
-          ] as const
-        ).map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => setTab(item.id)}
-            className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-              tab === item.id
-                ? 'bg-amber text-ink'
-                : 'text-text-muted hover:text-text hover:bg-ink-soft'
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
-
-      {tab === 'editor' && (
-        <div className="space-y-4">
-          <section className="rounded-xl border border-line bg-ink-elevated p-4 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="result-lyrics" className="text-sm font-semibold text-text">
-                Lyrics
-              </label>
-              <button
-                type="button"
-                onClick={() => copyField('Lyrics', result.lyrics)}
-                className="studio-btn-outline text-xs py-1 px-2.5"
-              >
-                <Copy className="h-3.5 w-3.5" />
-                Copy
-              </button>
-            </div>
-            <AutoGrowTextarea
-              id="result-lyrics"
-              minRows={10}
-              value={result.lyrics}
-              onChange={(e) => onUpdateResult({ ...result, lyrics: e.target.value })}
-              className="font-mono text-xs leading-relaxed"
+      {/* Single clean scrollable workspace: Lyrics -> Style -> Exclude -> AI Review */}
+      <section className="rounded-xl border border-line bg-ink-elevated p-4 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="result-lyrics" className="text-sm font-semibold text-text">
+            Lyrics
+          </label>
+          <div className="flex items-center gap-1.5">
+            <WandButton
+              label="Lyrics"
+              disabled={Boolean(busyAction)}
+              onClick={() => openSessionWand('lyrics', 'Lyrics')}
             />
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-              <GaugePill gauge={lyricsGauge} />
-              {sylFeedback && sylFeedback.sectionSummaries.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {sylFeedback.sectionSummaries.map((sec, idx) => (
-                    <span
-                      key={`${sec.tag}-${idx}`}
-                      className={`rounded-full border px-2 py-0.5 text-[10px] font-mono ${
-                        sec.isInconsistent
-                          ? 'border-amber/50 bg-amber/10 text-amber'
-                          : 'border-mint/40 bg-mint/10 text-mint'
-                      }`}
-                    >
-                      {sec.tag} {sec.min === sec.max ? `${sec.min}` : `${sec.min}–${sec.max}`} syl
-                    </span>
-                  ))}
-                </div>
-              )}
+            <button
+              type="button"
+              onClick={() => copyField('Lyrics', result.lyrics)}
+              className="studio-btn-outline text-xs py-1 px-2.5"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              Copy
+            </button>
+          </div>
+        </div>
+        <AutoGrowTextarea
+          id="result-lyrics"
+          minRows={10}
+          value={result.lyrics}
+          onChange={(e) => onUpdateResult({ ...result, lyrics: e.target.value })}
+          className="font-mono text-xs leading-relaxed"
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <GaugePill gauge={lyricsGauge} />
+          {sylFeedback && sylFeedback.sectionSummaries.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {sylFeedback.sectionSummaries.map((sec, idx) => (
+                <span
+                  key={`${sec.tag}-${idx}`}
+                  className={`rounded-full border px-2 py-0.5 text-[10px] font-mono ${
+                    sec.isInconsistent
+                      ? 'border-amber/50 bg-amber/10 text-amber'
+                      : 'border-mint/40 bg-mint/10 text-mint'
+                  }`}
+                >
+                  {sec.tag} {sec.min === sec.max ? `${sec.min}` : `${sec.min}–${sec.max}`} syl
+                </span>
+              ))}
             </div>
+          )}
+        </div>
 
-            {/* Rewrite controls directly under Lyrics box */}
-            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-line/60">
+        {/* Rewrite controls directly under Lyrics box */}
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-line/60">
+          <button
+            type="button"
+            disabled={Boolean(busyAction)}
+            onClick={onMakeMoreSpecific}
+            className="studio-btn-outline text-xs py-1.5"
+          >
+            {busyAction === 'specific' ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-amber" />
+            ) : (
+              <Wand2 className="h-3.5 w-3.5 text-amber" />
+            )}
+            Make more specific
+          </button>
+
+          {activeSectionTag && (
+            <div className="flex items-center gap-1.5">
+              <select
+                aria-label="Section to regenerate"
+                value={activeSectionTag}
+                onChange={(e) => setSectionTag(e.target.value)}
+                className="studio-input py-1.5 text-xs w-auto"
+              >
+                {sectionTags.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
               <button
                 type="button"
                 disabled={Boolean(busyAction)}
-                onClick={onMakeMoreSpecific}
+                onClick={() => onRegenerateSection(activeSectionTag)}
                 className="studio-btn-outline text-xs py-1.5"
               >
-                {busyAction === 'specific' ? (
+                {busyAction === 'section' ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-amber" />
                 ) : (
-                  <Wand2 className="h-3.5 w-3.5 text-amber" />
+                  <RefreshCw className="h-3.5 w-3.5" />
                 )}
-                Make more specific
+                Regen Section
               </button>
+            </div>
+          )}
+        </div>
+      </section>
 
-              {activeSectionTag && (
+      <section className="rounded-xl border border-line bg-ink-elevated p-4 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="result-style" className="text-sm font-semibold text-text">
+            Style Prompt
+          </label>
+          <div className="flex items-center gap-1.5">
+            <WandButton
+              label="Style Prompt"
+              disabled={Boolean(busyAction)}
+              onClick={() => openSessionWand('style', 'Style Prompt')}
+            />
+            <button
+              type="button"
+              onClick={() => copyField('Style', result.stylePrompt)}
+              className="studio-btn-outline text-xs py-1 px-2.5"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              Copy
+            </button>
+          </div>
+        </div>
+        <AutoGrowTextarea
+          id="result-style"
+          minRows={3}
+          value={result.stylePrompt}
+          onChange={(e) => onUpdateResult({ ...result, stylePrompt: e.target.value })}
+        />
+        <div className="pt-0.5">
+          <GaugePill gauge={styleGauge} />
+        </div>
+      </section>
+
+      <section className="rounded-xl border border-line bg-ink-elevated p-4 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="result-exclude" className="text-sm font-semibold text-text">
+            Exclude Styles
+          </label>
+          <div className="flex items-center gap-1.5">
+            <WandButton
+              label="Exclude Styles"
+              disabled={Boolean(busyAction)}
+              onClick={() => openSessionWand('exclude', 'Exclude Styles')}
+            />
+            <button
+              type="button"
+              onClick={() => copyField('Exclude Styles', result.excludeStyles)}
+              className="studio-btn-outline text-xs py-1 px-2.5"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              Copy
+            </button>
+          </div>
+        </div>
+        <AutoGrowTextarea
+          id="result-exclude"
+          minRows={2}
+          value={result.excludeStyles}
+          onChange={(e) => onUpdateResult({ ...result, excludeStyles: e.target.value })}
+        />
+        <div className="pt-0.5">
+          <GaugePill gauge={excludeGauge} />
+        </div>
+      </section>
+
+      <EvalPanel
+        llmJudge={result.llmJudge}
+        currentStyle={result.stylePrompt}
+        currentExclude={result.excludeStyles}
+        judgeRunning={busyAction === 'judge'}
+        applyRunning={busyAction === 'chat'}
+        onRunJudge={onRunJudge}
+        onApplySelection={(selection) => void handleApplyReview(selection)}
+      />
+
+      {/* Compact "Refine whole song" modal */}
+      {wholeSongOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="refine-whole-song-title"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-ink/80 p-0 sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && busyAction !== 'chat') {
+              setWholeSongOpen(false)
+            }
+          }}
+        >
+          <div className="w-full max-w-md rounded-t-2xl sm:rounded-2xl border border-line bg-ink-elevated shadow-2xl overflow-hidden flex flex-col">
+            <div className="flex items-start justify-between gap-3 px-4 py-3.5 border-b border-line">
+              <div>
                 <div className="flex items-center gap-1.5">
-                  <select
-                    aria-label="Section to regenerate"
-                    value={activeSectionTag}
-                    onChange={(e) => setSectionTag(e.target.value)}
-                    className="studio-input py-1.5 text-xs w-auto"
+                  <Sparkles className="h-4 w-4 text-amber shrink-0" />
+                  <h2
+                    id="refine-whole-song-title"
+                    className="font-display text-lg font-semibold text-text leading-tight"
                   >
-                    {sectionTags.map((t) => (
-                      <option key={t} value={t}>
-                        {t}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    disabled={Boolean(busyAction)}
-                    onClick={() => onRegenerateSection(activeSectionTag)}
-                    className="studio-btn-outline text-xs py-1.5"
-                  >
-                    {busyAction === 'section' ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin text-amber" />
-                    ) : (
-                      <RefreshCw className="h-3.5 w-3.5" />
-                    )}
-                    Regen Section
-                  </button>
+                    Refine whole song
+                  </h2>
+                </div>
+                <p className="text-xs text-text-muted mt-0.5">
+                  Propose coordinated edits across Title, Lyrics, Style, and Exclude.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busyAction === 'chat'}
+                onClick={() => setWholeSongOpen(false)}
+                aria-label="Close refine whole song"
+                className="p-1.5 rounded-lg text-text-muted hover:text-text hover:bg-ink-soft cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3">
+              <AutoGrowTextarea
+                aria-label="Whole song direction"
+                minRows={3}
+                value={wholeSongPrompt}
+                onChange={(e) => setWholeSongPrompt(e.target.value)}
+                placeholder="e.g., Make the whole track darker and more stripped-back, slower groove, less polished chorus."
+              />
+              {wholeSongError && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger"
+                >
+                  {wholeSongError}
                 </div>
               )}
+              <p className="text-[11px] text-text-muted">
+                Every proposed edit opens in Review Changes so you can inspect and Accept or Reject.
+              </p>
             </div>
-          </section>
 
-          <section className="rounded-xl border border-line bg-ink-elevated p-4 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="result-style" className="text-sm font-semibold text-text">
-                Style Prompt
-              </label>
+            <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-line">
               <button
                 type="button"
-                onClick={() => copyField('Style', result.stylePrompt)}
-                className="studio-btn-outline text-xs py-1 px-2.5"
+                disabled={busyAction === 'chat'}
+                onClick={() => setWholeSongOpen(false)}
+                className="studio-btn-outline text-xs py-2 px-3.5"
               >
-                <Copy className="h-3.5 w-3.5" />
-                Copy
+                Cancel
               </button>
-            </div>
-            <AutoGrowTextarea
-              id="result-style"
-              minRows={3}
-              value={result.stylePrompt}
-              onChange={(e) => onUpdateResult({ ...result, stylePrompt: e.target.value })}
-            />
-            <div className="pt-0.5">
-              <GaugePill gauge={styleGauge} />
-            </div>
-          </section>
-
-          <section className="rounded-xl border border-line bg-ink-elevated p-4 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="result-exclude" className="text-sm font-semibold text-text">
-                Exclude Styles
-              </label>
               <button
                 type="button"
-                onClick={() => copyField('Exclude Styles', result.excludeStyles)}
-                className="studio-btn-outline text-xs py-1 px-2.5"
-              >
-                <Copy className="h-3.5 w-3.5" />
-                Copy
-              </button>
-            </div>
-            <AutoGrowTextarea
-              id="result-exclude"
-              minRows={2}
-              value={result.excludeStyles}
-              onChange={(e) => onUpdateResult({ ...result, excludeStyles: e.target.value })}
-            />
-            <div className="pt-0.5">
-              <GaugePill gauge={excludeGauge} />
-            </div>
-          </section>
-
-          <EvalPanel
-            llmJudge={result.llmJudge}
-            judgeRunning={busyAction === 'judge'}
-            applyRunning={busyAction === 'chat'}
-            onRunJudge={onRunJudge}
-            selectedFixIndices={selectedFixIndices}
-            onToggleFix={handleToggleFix}
-            onSetAllFixes={handleSetAllFixes}
-            onApplySelected={(fixes) => void handleApplySelectedFixes(fixes)}
-          />
-        </div>
-      )}
-
-      {tab === 'chat' && (
-        <section className="rounded-xl border border-line bg-ink-elevated p-4 space-y-3">
-          <p className="text-xs text-text-muted">
-            Ask Tagline to tweak lyrics, style, or exclude styles. Context automatically includes
-            the current title, lyrics, style, and exclude styles. Proposed rewrites open in a
-            Before / After review sheet before updating your song.
-          </p>
-          <div className="space-y-2">
-            <AutoGrowTextarea
-              aria-label="Refinement chat message"
-              minRows={2}
-              value={chatInput}
-              onChange={(e) => setChatInput(e.target.value)}
-              placeholder={
-                includeReviewInChat && selectedFixItems.length > 0
-                  ? 'Optional extra instructions (or leave blank to apply selected suggestions)…'
-                  : 'e.g., Make more lines rhyme in Verse 2.'
-              }
-            />
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={!canSendChat}
-                onClick={handleChatSubmit}
-                className="studio-btn-primary text-xs"
+                disabled={!wholeSongPrompt.trim() || busyAction === 'chat'}
+                onClick={() => void handleWholeSongSubmit()}
+                className="studio-btn-primary text-xs py-2 px-4"
               >
                 {busyAction === 'chat' ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
-                  <Send className="h-3.5 w-3.5" />
+                  <Sparkles className="h-3.5 w-3.5" />
                 )}
-                Send to Tagline
+                Review edits
               </button>
-
-              {judgeFixes.length > 0 && (
-                <button
-                  type="button"
-                  aria-pressed={includeReviewInChat}
-                  onClick={() => setIncludeReviewInChat((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                    includeReviewInChat
-                      ? 'border-mint/50 bg-mint/15 text-mint'
-                      : 'border-line bg-ink-soft text-text-muted hover:text-text hover:border-text-muted'
-                  }`}
-                >
-                  {includeReviewInChat ? (
-                    <Check className="h-3.5 w-3.5 shrink-0" />
-                  ) : (
-                    <Plus className="h-3.5 w-3.5 shrink-0" />
-                  )}
-                  <span>Include AI Review ({selectedFixItems.length} selected)</span>
-                </button>
-              )}
             </div>
           </div>
-          {chatReply && (
-            <div className="rounded-lg border border-line bg-ink p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-amber">Tagline Reply</span>
-                <button
-                  type="button"
-                  onClick={() => copyField('Reply', chatReply)}
-                  className="studio-btn-outline text-[11px] py-1 px-2"
-                >
-                  <Copy className="h-3 w-3" />
-                  Copy
-                </button>
-              </div>
-              <pre className="whitespace-pre-wrap break-words font-sans text-xs text-text leading-relaxed">
-                {chatReply}
-              </pre>
-            </div>
-          )}
-        </section>
+        </div>
+      )}
+
+      {/* Field Wand modal */}
+      <FieldWandSheet
+        request={wandRequest}
+        onClose={() => setWandRequest(null)}
+        onProposeChange={proposeChange}
+      />
+
+      {/* Fallback local ReviewChangesSheet when used standalone outside App */}
+      {!onProposeChange && (
+        <ReviewChangesSheet
+          change={localPendingChange}
+          onAccept={(accepted) => {
+            onUpdateResult(accepted.proposedResult, {
+              label: accepted.label,
+              source: accepted.source,
+            })
+            setLocalPendingChange(null)
+          }}
+          onReject={() => setLocalPendingChange(null)}
+        />
       )}
     </div>
   )

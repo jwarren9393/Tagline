@@ -1,10 +1,21 @@
 import { useMemo, useState } from 'react'
-import { ChevronDown, ChevronUp, Loader2, Sparkles, Wand2 } from 'lucide-react'
+import { Check, ChevronDown, ChevronUp, Loader2, Sparkles, Wand2 } from 'lucide-react'
+import { normalizeTitleSuggestions } from '@/services/fieldWand'
 import { normalizeJudgeItems } from '@/services/llmJudge'
 import type { LlmJudgeSummary } from '@/types/tagline'
 
+export interface ReviewApplySelection {
+  fixes: string[]
+  styleRewrite?: string
+  excludeRewrite?: string
+  pickedTitle?: string
+  titleSuggestions?: readonly string[]
+}
+
 interface EvalPanelProps {
   llmJudge?: LlmJudgeSummary | null
+  currentStyle?: string
+  currentExclude?: string
   judgeRunning?: boolean
   applyRunning?: boolean
   onRunJudge?: () => void
@@ -12,10 +23,13 @@ interface EvalPanelProps {
   onToggleFix?: (index: number) => void
   onSetAllFixes?: (selected: boolean) => void
   onApplySelected?: (selectedFixes: string[]) => void
+  onApplySelection?: (selection: ReviewApplySelection) => void
 }
 
 export function EvalPanel({
   llmJudge,
+  currentStyle,
+  currentExclude,
   judgeRunning = false,
   applyRunning = false,
   onRunJudge,
@@ -23,6 +37,7 @@ export function EvalPanel({
   onToggleFix,
   onSetAllFixes,
   onApplySelected,
+  onApplySelection,
 }: EvalPanelProps) {
   const [expanded, setExpanded] = useState(true)
 
@@ -34,48 +49,132 @@ export function EvalPanel({
     () => normalizeJudgeItems(llmJudge?.fixes),
     [llmJudge?.fixes],
   )
+  const titleSuggestions = useMemo(
+    () => normalizeTitleSuggestions(llmJudge?.titleSuggestions, 5),
+    [llmJudge?.titleSuggestions],
+  )
 
-  const selectionKey = `${llmJudge?.ranAt ?? ''}:${fixes.length}`
+  const styleRewrite = useMemo(() => {
+    const candidate = llmJudge?.styleRewrite?.trim()
+    if (!candidate) return undefined
+    if (currentStyle !== undefined && candidate === currentStyle.trim()) return undefined
+    return candidate
+  }, [llmJudge?.styleRewrite, currentStyle])
+
+  const excludeRewrite = useMemo(() => {
+    const candidate = llmJudge?.excludeRewrite?.trim()
+    if (!candidate) return undefined
+    if (currentExclude !== undefined && candidate === currentExclude.trim()) return undefined
+    return candidate
+  }, [llmJudge?.excludeRewrite, currentExclude])
+
+  const selectionKey = `${llmJudge?.ranAt ?? ''}:${fixes.length}:${styleRewrite ?? ''}:${excludeRewrite ?? ''}:${titleSuggestions.join('|')}`
+
   const [internalState, setInternalState] = useState<{
     key: string
     indices: number[]
-  }>(() => ({ key: selectionKey, indices: fixes.map((_, i) => i) }))
+    includeStyle: boolean
+    includeExclude: boolean
+    pickedTitle: string | null
+  }>(() => ({
+    key: selectionKey,
+    indices: fixes.map((_, i) => i),
+    includeStyle: false,
+    includeExclude: false,
+    pickedTitle: null,
+  }))
 
-  const internalSelected = useMemo(
-    () => (internalState.key === selectionKey ? internalState.indices : fixes.map((_, i) => i)),
-    [internalState, selectionKey, fixes],
-  )
+  const activeInternal =
+    internalState.key === selectionKey
+      ? internalState
+      : {
+          key: selectionKey,
+          indices: fixes.map((_, i) => i),
+          includeStyle: false,
+          includeExclude: false,
+          pickedTitle: null,
+        }
 
   const isControlled = selectedFixIndices !== undefined
-  const activeIndices = isControlled ? selectedFixIndices : internalSelected
+  const activeIndices = isControlled ? selectedFixIndices : activeInternal.indices
   const activeSet = useMemo(() => new Set(activeIndices), [activeIndices])
 
   const selectedItems = useMemo(
     () => fixes.filter((_, i) => activeSet.has(i)),
     [fixes, activeSet],
   )
-  const selectedCount = selectedItems.length
-  const allSelected = fixes.length > 0 && selectedCount === fixes.length
 
-  const handleToggle = (index: number) => {
+  const includeStyle = Boolean(styleRewrite) && activeInternal.includeStyle
+  const includeExclude = Boolean(excludeRewrite) && activeInternal.includeExclude
+  const pickedTitle =
+    activeInternal.pickedTitle && titleSuggestions.includes(activeInternal.pickedTitle)
+      ? activeInternal.pickedTitle
+      : null
+
+  const totalSelectedCount =
+    selectedItems.length +
+    (includeStyle ? 1 : 0) +
+    (includeExclude ? 1 : 0) +
+    (pickedTitle ? 1 : 0)
+
+  const hasAnyActionable =
+    fixes.length > 0 ||
+    Boolean(styleRewrite) ||
+    Boolean(excludeRewrite) ||
+    titleSuggestions.length > 0
+
+  const allFixesSelected = fixes.length > 0 && selectedItems.length === fixes.length
+
+  const updateInternal = (
+    patch: Partial<{
+      indices: number[]
+      includeStyle: boolean
+      includeExclude: boolean
+      pickedTitle: string | null
+    }>,
+  ) => {
+    setInternalState({
+      ...activeInternal,
+      ...patch,
+      key: selectionKey,
+    })
+  }
+
+  const handleToggleFix = (index: number) => {
     if (onToggleFix) {
       onToggleFix(index)
       return
     }
-    const base = internalState.key === selectionKey ? internalState.indices : fixes.map((_, i) => i)
-    const next = base.includes(index)
-      ? base.filter((i) => i !== index)
-      : [...base, index].sort((a, b) => a - b)
-    setInternalState({ key: selectionKey, indices: next })
+    const next = activeInternal.indices.includes(index)
+      ? activeInternal.indices.filter((i) => i !== index)
+      : [...activeInternal.indices, index].sort((a, b) => a - b)
+    updateInternal({ indices: next })
   }
 
-  const handleSetAll = (selected: boolean) => {
+  const handleSetAllFixes = (selected: boolean) => {
     if (onSetAllFixes) {
       onSetAllFixes(selected)
       return
     }
-    setInternalState({ key: selectionKey, indices: selected ? fixes.map((_, i) => i) : [] })
+    updateInternal({ indices: selected ? fixes.map((_, i) => i) : [] })
   }
+
+  const handleApply = () => {
+    if (totalSelectedCount === 0) return
+    if (onApplySelection) {
+      onApplySelection({
+        fixes: selectedItems,
+        styleRewrite: includeStyle ? styleRewrite : undefined,
+        excludeRewrite: includeExclude ? excludeRewrite : undefined,
+        pickedTitle: pickedTitle ?? undefined,
+        titleSuggestions: pickedTitle ? titleSuggestions : undefined,
+      })
+      return
+    }
+    onApplySelected?.(selectedItems)
+  }
+
+  const canRenderApply = Boolean(onApplySelection || onApplySelected)
 
   const pct =
     llmJudge && llmJudge.maxScore > 0
@@ -106,17 +205,17 @@ export function EvalPanel({
           <div className="min-w-0">
             <div className="text-sm font-semibold text-text">AI Review</div>
             <div className="text-[11px] text-text-muted">
-              Rhyme feel, clichés, hook strength &amp; rewrite tips
+              Critique, Style/Exclude rewrites &amp; title ideas
             </div>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {fixes.length > 0 && onApplySelected && (
+          {hasAnyActionable && canRenderApply && (
             <button
               type="button"
-              disabled={selectedCount === 0 || applyRunning || judgeRunning}
-              onClick={() => onApplySelected(selectedItems)}
+              disabled={totalSelectedCount === 0 || applyRunning || judgeRunning}
+              onClick={handleApply}
               className="studio-btn-primary text-xs py-1.5"
             >
               {applyRunning ? (
@@ -124,7 +223,7 @@ export function EvalPanel({
               ) : (
                 <Wand2 className="h-3.5 w-3.5" />
               )}
-              Apply selected ({selectedCount})
+              Apply selected ({totalSelectedCount})
             </button>
           )}
           {onRunJudge && (
@@ -183,10 +282,10 @@ export function EvalPanel({
                 <div className="font-semibold text-amber">Suggestions</div>
                 <button
                   type="button"
-                  onClick={() => handleSetAll(!allSelected)}
+                  onClick={() => handleSetAllFixes(!allFixesSelected)}
                   className="text-[11px] font-medium text-text-muted hover:text-text underline underline-offset-2 cursor-pointer"
                 >
-                  {allSelected ? 'None' : 'Select all'}
+                  {allFixesSelected ? 'None' : 'Select all'}
                 </button>
               </div>
               <ul className="space-y-1.5">
@@ -198,7 +297,7 @@ export function EvalPanel({
                         <input
                           type="checkbox"
                           checked={checked}
-                          onChange={() => handleToggle(idx)}
+                          onChange={() => handleToggleFix(idx)}
                           className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-amber rounded cursor-pointer"
                         />
                         <span className="text-amber leading-relaxed">{item}</span>
@@ -207,6 +306,80 @@ export function EvalPanel({
                   )
                 })}
               </ul>
+            </div>
+          )}
+
+          {styleRewrite && (
+            <div className="border-t border-line/70 pt-2.5 space-y-1">
+              <label className="flex items-start gap-2 rounded-md border border-transparent hover:border-line/70 hover:bg-ink-elevated/60 px-1.5 py-1 transition-colors cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeStyle}
+                  onChange={() => updateInternal({ includeStyle: !includeStyle })}
+                  aria-label="Include Style rewrite"
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-amber rounded cursor-pointer"
+                />
+                <div className="min-w-0 space-y-0.5">
+                  <div className="font-semibold text-text">Style prompt rewrite</div>
+                  <p className="text-text-muted font-mono text-[11px] leading-relaxed break-words">
+                    {styleRewrite}
+                  </p>
+                </div>
+              </label>
+            </div>
+          )}
+
+          {excludeRewrite && (
+            <div className="border-t border-line/70 pt-2.5 space-y-1">
+              <label className="flex items-start gap-2 rounded-md border border-transparent hover:border-line/70 hover:bg-ink-elevated/60 px-1.5 py-1 transition-colors cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeExclude}
+                  onChange={() => updateInternal({ includeExclude: !includeExclude })}
+                  aria-label="Include Exclude rewrite"
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-amber rounded cursor-pointer"
+                />
+                <div className="min-w-0 space-y-0.5">
+                  <div className="font-semibold text-text">Exclude Styles tweak</div>
+                  <p className="text-text-muted font-mono text-[11px] leading-relaxed break-words">
+                    {excludeRewrite}
+                  </p>
+                </div>
+              </label>
+            </div>
+          )}
+
+          {titleSuggestions.length > 0 && (
+            <div className="border-t border-line/70 pt-2.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-text">Title ideas</span>
+                <span className="text-[10px] text-text-muted">
+                  {pickedTitle ? `Picked: ${pickedTitle}` : 'Optional — click one to include'}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="AI Review title ideas">
+                {titleSuggestions.map((candidate) => {
+                  const active = pickedTitle === candidate
+                  return (
+                    <button
+                      key={candidate}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() =>
+                        updateInternal({ pickedTitle: active ? null : candidate })
+                      }
+                      className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                        active
+                          ? 'border-mint bg-mint/15 text-mint'
+                          : 'border-line bg-ink-elevated text-text hover:border-amber'
+                      }`}
+                    >
+                      {active && <Check className="h-3 w-3 shrink-0" />}
+                      <span>{candidate}</span>
+                    </button>
+                  )
+                })}
+              </div>
             </div>
           )}
         </div>

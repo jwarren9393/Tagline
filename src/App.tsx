@@ -17,8 +17,9 @@ import { SettingsScreen } from '@/screens/SettingsScreen'
 import { HistoryScreen } from '@/screens/HistoryScreen'
 import { SongwritingScreen } from '@/screens/SongwritingScreen'
 import { InspirationDnaService } from '@/services/inspirationDnaService'
-import { LlmJudge } from '@/services/llmJudge'
+import { buildJudgeRefineMessage, LlmJudge } from '@/services/llmJudge'
 import { LyricPipeline } from '@/services/lyricPipeline'
+import type { ReviewApplySelection } from '@/components/EvalPanel'
 import {
   PipelineCancellationToken,
   PipelineCancelledError,
@@ -550,6 +551,11 @@ export default function App() {
   }
 
   function handleAcceptPendingChange(change: PendingSongChange): void {
+    if (change.onApply) {
+      change.onApply(change)
+      setPendingChange(null)
+      return
+    }
     if (!activeSession) {
       setPendingChange(null)
       return
@@ -650,6 +656,11 @@ export default function App() {
           summary: judged.summary,
           strengths: judged.strengths,
           fixes: judged.fixes,
+          ...(judged.styleRewrite ? { styleRewrite: judged.styleRewrite } : {}),
+          ...(judged.excludeRewrite ? { excludeRewrite: judged.excludeRewrite } : {}),
+          ...(judged.titleSuggestions && judged.titleSuggestions.length > 0
+            ? { titleSuggestions: judged.titleSuggestions }
+            : {}),
           ranAt: judged.ranAt,
         },
       })
@@ -768,15 +779,15 @@ export default function App() {
     await persistSession(session)
   }
 
-  async function handleSendChat(
+  async function handleRefineWholeSong(
     message: string,
-    label = 'Refine Chat rewrite',
+    label = 'Refine whole song',
   ): Promise<string> {
     if (!activeSession) return ''
     setBusyAction('chat')
     setErrorMsg(null)
     try {
-      const { reply, proposedResult } = await pipeline.sendChatProposal({
+      const { reply, proposedResult, titleSuggestions } = await pipeline.refineWholeSong({
         result: activeSession.result,
         message,
       })
@@ -787,14 +798,77 @@ export default function App() {
           source: 'refine',
           baseResult: activeSession.result,
           proposedResult,
+          titleSuggestions,
           summary: reply,
         })
       }
       return reply
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Chat refinement failed.'
+      const msg = err instanceof Error ? err.message : 'Whole-song refinement failed.'
       setErrorMsg(msg)
-      return msg
+      throw err
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  async function handleApplyReviewSelection(selection: ReviewApplySelection): Promise<void> {
+    if (!activeSession || busyAction) return
+    const { fixes, styleRewrite, excludeRewrite, pickedTitle, titleSuggestions } = selection
+
+    // Direct field-only selection (no lyric rewrite needed) -> open ReviewChangesSheet immediately.
+    if (fixes.length === 0) {
+      const proposedResult: GenerationResult = {
+        ...activeSession.result,
+        ...(styleRewrite ? { stylePrompt: styleRewrite } : {}),
+        ...(excludeRewrite ? { excludeStyles: excludeRewrite } : {}),
+        ...(pickedTitle ? { title: pickedTitle } : {}),
+      }
+      setPendingChange({
+        id: `review_${Date.now()}`,
+        label: 'Apply AI Review changes',
+        source: 'refine',
+        baseResult: activeSession.result,
+        proposedResult,
+        titleSuggestions: pickedTitle ? titleSuggestions : undefined,
+        summary: 'Review your selected AI Review updates before applying.',
+      })
+      return
+    }
+
+    setBusyAction('chat')
+    setErrorMsg(null)
+    try {
+      const message = buildJudgeRefineMessage(fixes)
+      const { reply, proposedResult } = await pipeline.refineWholeSong({
+        result: activeSession.result,
+        message,
+      })
+      const baseProposed = proposedResult ?? activeSession.result
+      const merged: GenerationResult = {
+        ...baseProposed,
+        ...(styleRewrite ? { stylePrompt: styleRewrite } : {}),
+        ...(excludeRewrite ? { excludeStyles: excludeRewrite } : {}),
+        ...(pickedTitle ? { title: pickedTitle } : {}),
+      }
+      const changed =
+        merged.title !== activeSession.result.title ||
+        merged.lyrics !== activeSession.result.lyrics ||
+        merged.stylePrompt !== activeSession.result.stylePrompt ||
+        merged.excludeStyles !== activeSession.result.excludeStyles
+      if (changed) {
+        setPendingChange({
+          id: `review_${Date.now()}`,
+          label: 'Apply AI Review suggestions',
+          source: 'refine',
+          baseResult: activeSession.result,
+          proposedResult: merged,
+          titleSuggestions: pickedTitle ? titleSuggestions : undefined,
+          summary: reply,
+        })
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Applying AI Review suggestions failed.')
     } finally {
       setBusyAction(null)
     }
@@ -886,6 +960,7 @@ export default function App() {
               onChange={setNewIdea}
               onReset={() => setNewIdea(createBlankNewIdea())}
               running={running}
+              onProposeChange={setPendingChange}
               onSubmit={() => void runPipeline({ mode: 'generate', idea: newIdea })}
               onExtractDna={async ({ artist, song, lyricsExcerpt }) => {
                 const settings = await getSettings()
@@ -906,6 +981,7 @@ export default function App() {
               idea={rescueIdea}
               onChange={setRescueIdea}
               running={running}
+              onProposeChange={setPendingChange}
               onSubmit={() => void runPipeline({ mode: 'rescue', idea: rescueIdea })}
               onOpenInSession={() => void handleOpenRescueInSession()}
             />
@@ -917,6 +993,7 @@ export default function App() {
             <SongwritingScreen
               onRecordingChange={setIsRecording}
               metronomeToggleSignal={metronomeToggleSignal}
+              onProposeChange={setPendingChange}
               onSendToRescue={handleSendDraftToRescue}
               onOpenInSession={(payload) => void handleOpenDraftInSession(payload)}
             />
@@ -950,7 +1027,9 @@ export default function App() {
                   onMakeMoreSpecific={handleMakeMoreSpecific}
                   onRegenerateSection={handleRegenerateSection}
                   onRunJudge={handleRunJudge}
-                  onSendChat={handleSendChat}
+                  onRefineWholeSong={handleRefineWholeSong}
+                  onApplyReviewSelection={handleApplyReviewSelection}
+                  onProposeChange={setPendingChange}
                   onRegeneratePrompt={(idea) => {
                     const mode = idea.mode === 'rescue' || idea.rescue ? 'rescue' : 'generate'
                     void runPipeline({ mode, idea, reviewAgainstActive: true })

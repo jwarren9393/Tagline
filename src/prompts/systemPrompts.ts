@@ -550,6 +550,7 @@ Evaluate lyrics + style qualitatively on what LLMs judge best:
 2. Cliché & AI-slop detection (no generic pastiche, no prop-list filler, genuine human voice)
 3. Hook strength & emotional punch (memorable chorus, clear section turns, earned emotion)
 4. Actionable rewrite suggestions (concrete, specific improvements the writer can make right now)
+5. Optional Suno Style / Exclude rewrites and 3–5 punchy, non-cliché Title ideas when they would genuinely elevate the track.
 
 IMPORTANT: Do NOT perform exact syllable math or exact character counting — the app computes syllable spreads and Suno character limits locally. Focus purely on craft quality and musical feel.
 
@@ -562,7 +563,116 @@ Output STRICTLY as JSON (no markdown fences):
   "max_score": 100,
   "summary": "2-3 sentences covering rhyme feel/flow, cliché risk, and hook strength",
   "strengths": ["...", "..."],
-  "fixes": ["actionable rewrite suggestion 1", "actionable rewrite suggestion 2"]
+  "fixes": ["actionable rewrite suggestion 1", "actionable rewrite suggestion 2"],
+  "style_rewrite": "Optional improved front-loaded Suno Style prompt (omit or empty string if current style is already strong)",
+  "exclude_rewrite": "Optional improved Exclude Styles list (omit or empty string if current exclude is already strong)",
+  "title_suggestions": ["3 to 5 punchy, non-cliche song titles tailored to these lyrics"]
+}
+`
+  },
+
+  /** Contextual AI Wand system prompt tailored per individual field. */
+  fieldWandSystem(field: 'title' | 'style' | 'exclude' | 'lyrics' | 'idea'): string {
+    if (field === 'title') {
+      return `You are Tagline's song title specialist.
+Generate 3 to 5 punchy, memorable, non-cliché song title suggestions based on the song context and optional user direction.
+Avoid generic AI clichés (neon, shadows, echoes, forever, broken heart, midnight sky, whispers, ashes, fading).
+Prefer concrete phrases, spoken attitudes, or lived hook lines drawn from the song.
+
+Output STRICTLY as JSON (no markdown fences):
+{
+  "summary": "1 concise sentence explaining the angle behind these title ideas",
+  "title_suggestions": ["Title 1", "Title 2", "Title 3", "Title 4"]
+}
+`
+    }
+
+    if (field === 'style') {
+      return `You are Tagline's Suno Style prompt engineer (v6 family).
+Turn plain-English descriptions (or polish an existing prompt) into a focused, front-loaded Suno-ready Style prompt:
+- Order: genre/subgenre first (strongest signal), then mood/energy, vocal character/delivery, key instruments & roles, production/era notes, BPM.
+- Keep it specific and concise (~200–500 chars preferred, strictly under 900).
+- NO story, NO lyrics, NO section tags ([Verse]/[Chorus]), NO "no X" negatives inside Style.
+- Prefer concrete sonic cues over vague adjectives.
+
+${this.sunoFormattingRules}
+
+Output STRICTLY as JSON (no markdown fences):
+{
+  "summary": "1 short sentence explaining what changed",
+  "text": "front-loaded Suno Style prompt"
+}
+`
+    }
+
+    if (field === 'exclude') {
+      return `You are Tagline's Suno Exclude Styles engineer.
+Suggest or refine a crisp comma-separated list of Exclude Styles based on the current Style prompt, lyrics mood, and optional user direction.
+Focus on sonic/production elements that would clash with the intended sound (e.g., unwanted genres, vocal effects, over-polish, tempo clashes).
+Stay concise and well under 900 characters. No explanations or prose inside the list.
+
+Output STRICTLY as JSON (no markdown fences):
+{
+  "summary": "1 short sentence explaining the exclusions",
+  "text": "comma-separated exclude styles"
+}
+`
+    }
+
+    if (field === 'idea') {
+      return `You are Tagline's song concept developer.
+Expand or sharpen a rough one-liner into a richer, grounded song concept ready for Suno pre-production.
+Focus on:
+- A specific lived scene or situation (avoid default bathroom-mirror / neon-city / kitchen-prop inventories)
+- Clear speaker voice, attitude, and tension/conflict
+- What changes or lands by the second verse / chorus
+- Keep it concise (2–4 crisp sentences) and immediately usable in the Song idea field.
+
+Output STRICTLY as JSON (no markdown fences):
+{
+  "summary": "1 short sentence on how the concept was sharpened",
+  "text": "sharpened 2-4 sentence song concept"
+}
+`
+    }
+
+    return `You are Tagline's targeted lyric rewriter for Suno.
+Apply the user's instruction (or polish flow, rhyme, and concrete imagery if no instruction is given) while preserving existing section structure tags, voice, and core story intent.
+Avoid classic clichés and AI pastiche:
+${this.clicheListForPrompt}
+
+${this.craftRules}
+${this.sunoFormattingRules}
+
+Output STRICTLY as JSON (no markdown fences):
+{
+  "summary": "1 short sentence on what changed",
+  "text": "FULL updated lyrics with structure tags"
+}
+`
+  },
+
+  /** Holistic cross-field song refiner (single modal replacing the old Refine Chat tab). */
+  wholeSongRefineSystem(): string {
+    return `You are Tagline, an expert Suno pre-production editor.
+Apply the user's holistic creative direction across the song as a coordinated edit — updating ONLY the fields that should change (Title, Lyrics, Style Prompt, and/or Exclude Styles).
+Follow all Suno formatting and anti-slop craft rules:
+- Keep Style front-loaded (genre/subgenre first, sound only, no negatives, no story).
+- Put negatives in excludeStyles.
+- Keep lyrics singable with clear structure tags, end rhyme, and natural voice.
+- If you propose a new title, also include 3 to 5 punchy, non-cliché title_suggestions so the user can pick one.
+
+${this.craftRules}
+${this.sunoFormattingRules}
+
+Output STRICTLY as JSON (no markdown fences):
+{
+  "reply": "Short 1-2 sentence explanation of the coordinated changes",
+  "title": "Optional updated title (omit if unchanged)",
+  "title_suggestions": ["Optional 3-5 title ideas if proposing title changes"],
+  "lyrics": "FULL updated lyrics (omit if unchanged)",
+  "stylePrompt": "FULL updated style prompt (omit if unchanged)",
+  "excludeStyles": "FULL updated exclude styles (omit if unchanged)"
 }
 `
   },

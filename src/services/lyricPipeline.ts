@@ -1457,15 +1457,39 @@ ${lyrics}`,
     onToken?: TokenCallback
     cancelToken?: PipelineCancellationToken
     model?: string
+    systemPrompt?: string
   }): Promise<{
     reply: string
     proposedResult: GenerationResult | null
+    titleSuggestions?: string[]
   }> {
-    const raw = await this.sendChat(params)
+    const contextParts = [
+      params.result.title.trim() ? `TITLE: ${params.result.title.trim()}` : '',
+      `STYLE:\n${params.result.stylePrompt}`,
+      params.result.excludeStyles.trim() ? `EXCLUDE:\n${params.result.excludeStyles}` : '',
+      `CURRENT LYRICS:\n${params.result.lyrics}`,
+    ].filter(Boolean)
+
+    const raw = await this.client.chat({
+      system: params.systemPrompt ?? SystemPrompts.refinementChatSystem(),
+      user: `${contextParts.join('\n\n')}\n\nUSER: ${params.message.trim()}`,
+      temperature: 0.7,
+      model: params.model,
+      cancelToken: params.cancelToken,
+      onToken: params.onToken,
+    })
+
     const stripped = stripMarkdownFences(raw)
     try {
       const parsed = extractJsonObject(raw)
       const reply = asString(parsed.reply) || 'Proposed changes are ready to review.'
+      const titleSuggestions = asStringList(
+        parsed.title_suggestions ?? parsed.titleSuggestions ?? parsed.titles,
+      ).slice(0, 5)
+      const nextTitle =
+        typeof parsed.title === 'string' && parsed.title.trim().length > 0
+          ? parsed.title.trim()
+          : params.result.title
       const nextLyrics =
         typeof parsed.lyrics === 'string' && parsed.lyrics.trim().length > 0
           ? parsed.lyrics.trim()
@@ -1484,15 +1508,19 @@ ${lyrics}`,
             : params.result.excludeStyles
 
       const changed =
+        nextTitle !== params.result.title ||
         nextLyrics !== params.result.lyrics ||
         nextStyle !== params.result.stylePrompt ||
-        nextExclude !== params.result.excludeStyles
+        nextExclude !== params.result.excludeStyles ||
+        titleSuggestions.length > 0
 
       return {
         reply,
+        titleSuggestions: titleSuggestions.length > 0 ? titleSuggestions : undefined,
         proposedResult: changed
           ? {
               ...params.result,
+              title: nextTitle,
               lyrics: nextLyrics,
               stylePrompt: nextStyle,
               excludeStyles: nextExclude,
@@ -1505,6 +1533,23 @@ ${lyrics}`,
         proposedResult: null,
       }
     }
+  }
+
+  async refineWholeSong(params: {
+    result: GenerationResult
+    message: string
+    onToken?: TokenCallback
+    cancelToken?: PipelineCancellationToken
+    model?: string
+  }): Promise<{
+    reply: string
+    proposedResult: GenerationResult | null
+    titleSuggestions?: string[]
+  }> {
+    return this.sendChatProposal({
+      ...params,
+      systemPrompt: SystemPrompts.wholeSongRefineSystem(),
+    })
   }
 
   feedbackFor(lyrics: string): LyricFeedback {

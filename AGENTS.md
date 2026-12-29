@@ -7,13 +7,14 @@ Living document for AI agents working on this repository. **Update `AGENTS.md`, 
 **Tagline** is a standalone, mobile-first Progressive Web App (PWA) for Suno AI songwriting pre-production, lyric rescue, and songwriting drafts.
 
 - **Stack:** React 19, TypeScript, Vite, Tailwind CSS v4 (`@tailwindcss/vite`), `vite-plugin-pwa` (prompt-mode updates), Dexie (IndexedDB), React Router, Vitest + Testing Library + `fake-indexeddb`, `oxlint`.
-- **Hosting & API:** Single Cloudflare Worker (`wrangler.toml`, `worker/index.ts`) serving both the built SPA static assets (`./dist/`) and Worker-first `/api/*` endpoints.
+- **Hosting & API:** Single Cloudflare Worker (`wrangler.toml`, `worker/index.ts`) serving both the built SPA static assets (`./dist/`) and Worker-first `/api/*` endpoints (`/api/health`, `/api/rhymes`, `/api/dna/*`, `/api/nanogpt/*`).
 - **Persistence:** Local-first IndexedDB (`tagline_pwa`) + portable `.tagline.json` export/import & universal backup. **No cloud sync.**
 
 ## Repository rules
 
 - **Never commit API keys or secrets.**
-- **Prompt fidelity:** Do not dilute or shorten system prompts or few-shot examples. Keep the `promptEval` regression gate green (**good fixture ≥ 85%**, **bad fixture < 65%**).
+- **Never silently overwrite user text:** Every AI wand edit, `Refine whole song` edit, section regen, `Make more specific`, and `AI Review → Apply selected (N)` action must route through `ReviewChangesSheet.tsx` for explicit **Accept / Reject**.
+- **Prompt fidelity:** Do not dilute or shorten system prompts or few-shot examples. Keep the headless `src/services/promptEval.test.ts` regression gate green (**good fixture ≥ 85%**, **bad fixture < 65%**).
 - **Accessibility:** Keep `src/themeContrast.test.ts` green (**≥ 4.5:1** contrast for theme token pairs in `src/index.css`).
 - **Always run checks before finishing changes:**
   - `npm test`
@@ -21,17 +22,31 @@ Living document for AI agents working on this repository. **Update `AGENTS.md`, 
   - `npm run build`
   - `npm run cf-typegen` whenever `wrangler.toml` bindings change.
 
+## Architecture highlights
+
+- **4-tab shell (`New | Rescue | Write | Session`):** Isolated intake states (`newIdea`, `rescueIdea`, `sessionIdea`, `activeSession`) so opening History never clobbers in-progress forms.
+- **Contextual AI Wand (`src/components/FieldWandSheet.tsx`, `src/services/fieldWand.ts`):** Reusable `WandButton` (`✨`) attached directly to fields on all four tabs:
+  - `New`: Song idea (`idea`), Title hint (`title`)
+  - `Rescue`: Title (`title`), Original lyrics (`lyrics`), Original Style (`style`), Original Exclude (`exclude`)
+  - `Write`: Working title (`title`), Target genre / mood (`style`), Draft lyrics (`lyrics`)
+  - `Session`: Title (`title`), Lyrics (`lyrics`), Style Prompt (`style`), Exclude Styles (`exclude`)
+- **Single-screen Session (`src/components/ResultsWorkspace.tsx`):** Clean scrollable workspace (**Title**, **Lyrics**, **Style Prompt**, **Exclude Styles**, **`AI Review`**) with a single **`Refine whole song`** modal for coordinated cross-field edits (`pipeline.refineWholeSong`), `Versions (N)` popover (cap 20, automatic `Restored:` dedupe, `Original paste` label helper), and `⋯ More` menu.
+- **Upgraded AI Review (`src/services/llmJudge.ts`, `src/components/EvalPanel.tsx`):** Returns qualitative critique (`Strengths`, selectable `Suggestions`), optional `styleRewrite` / `excludeRewrite` checkboxes, and 3–5 clickable `titleSuggestions` chips. `Apply selected (N)` skips the extra LLM call when only direct field edits are selected and routes all checked items into multi-field `ReviewChangesSheet`.
+- **Multi-field `ReviewChangesSheet.tsx`:** Renders grouped per-field sections (`Title` with selectable chips, `Song Idea` via `ideaDiff`, `Lyrics`, `Style Prompt`, `Exclude Styles`). Non-session wand edits attach an `onApply` callback; session edits push the prior snapshot into `Versions`.
+
 ## Release status
 
 | Phase | Scope | Status |
 |-------|-------|--------|
 | Phase 0 | Repository scaffold, PWA manifest & service worker, Cloudflare Worker with static assets and `/api/health` | ✅ Complete |
-| Phase 1 | Core craft engine (`systemPrompts`, `clicheFamilies`, `genreTemplates`, `evalFixtures`, analyzers, `promptEval`), Dexie DB + `.tagline.json` backups, NanoGPT SSE client + catalog/settings + studio theme | ✅ Complete |
-| Phase 2 | Multi-pass Generate & Lyric Rescue pipeline (streaming, checkpoint/resume, Split-Model routing, line locking), post-generate tools (A/B, Judge, Refine), mobile-first UI & Results power-ups | ✅ Complete |
+| Phase 1 | Core craft engine (`systemPrompts`, `clicheFamilies`, `genreTemplates`, `evalFixtures`, analyzers, headless `promptEval` gate), Dexie DB + `.tagline.json` backups, NanoGPT SSE client + catalog/settings + studio theme | ✅ Complete |
+| Phase 2 | Multi-pass Generate & Lyric Rescue pipeline (streaming, checkpoint/resume, Split-Model routing), post-generate tools, mobile-first UI & version history | ✅ Complete |
 | Phase 3 | Worker proxy routes (`/api/dna/musicbrainz`, `/api/dna/deezer`, `/api/dna/genius`) & Inspiration DNA integration | ✅ Complete |
-| Phase 4 | Songwriting Studio (auto-save drafts, Flow Check, Rhyme Helper, Boneyard, Web Audio metronome + tap tempo, MediaRecorder voice memos), PWA polish (`UpdateBanner`, install capture, `StorageNudge`, Error Boundaries, keyboard shortcuts), WCAG contrast tests & standalone docs | ✅ Complete |
-| Polish | Compact mobile-first header & mint pill nav (`New | Rescue | Write | Session`), Vibe Vault sheet, multi-select Mood picker, Songwriting modal toolbar + Rescue handoff, Settings Hub + `/settings/api` screen | ✅ Complete |
-| Session Overhaul | 2-tab Session (`Lyrics & Style | Refine Chat`), `⋯ More` menu, unified collapsible `AI Review`, universal Accept/Reject `ReviewChangesSheet`, ad-lib-safe `SyllableAnalyzer`, auto-deduping `Versions (N)` popover with delete & `Keep current only` | ✅ Complete |
+| Phase 4 | Songwriting Studio (auto-save drafts, Flow Check, Datamuse `/api/rhymes` Rhyme Helper, Boneyard, Web Audio metronome + tap tempo, MediaRecorder voice memos), PWA polish, WCAG contrast tests | ✅ Complete |
+| Polish | Compact mobile-first header & mint pill nav (`New | Rescue | Write | Session`), Vibe Vault sheet, multi-select Mood picker, Songwriting modal toolbar + Rescue/Session handoff, Settings Hub + `/settings/api` screen | ✅ Complete |
+| Session & Blank Paste | `⋯ More` menu, unified collapsible `AI Review`, universal Accept/Reject `ReviewChangesSheet`, ad-lib-safe `SyllableAnalyzer`, auto-deduping `Versions (N)` popover, `New blank session` & direct `Original paste` flow | ✅ Complete |
+| Write Tab QoL | `/api/rhymes` Datamuse proxy, one-tap Replace word, `hasAnalyzableLyrics` Flow check guard, tag strip fade/scroll buttons, draft delete confirm & live `Boneyard (N)` / `Memos (N)` badges | ✅ Complete |
+| Contextual AI Wand & Single-Screen Session | Reusable `FieldWandSheet` + `fieldWand.ts` across all 4 tabs, single-screen Session w/ `Refine whole song` modal, upgraded `AI Review` (Style/Exclude rewrites + 3–5 Title chips), multi-field `ReviewChangesSheet`, living-docs sync | ✅ Complete |
 
 ## Commands
 
