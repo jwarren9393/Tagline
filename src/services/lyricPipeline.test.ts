@@ -12,6 +12,7 @@ import {
   activeRescueConstraintLabels,
   constraintsPromptBlock,
   findRetryPassId,
+  formatRescuePromptBlock,
   matchRescuePreset,
 } from '@/services/lyricPipeline'
 import { LlmJudge } from '@/services/llmJudge'
@@ -71,6 +72,7 @@ I rise above the fire and rain
 Forever dancing through the pain`,
   stylePrompt: 'indie pop, midtempo, 100 BPM',
   excludeStyles: 'metal',
+  originalIdea: 'A late-night apology leaving an old coat on the porch after a breakup',
   creatorNotes: 'Keep it understated and human',
 }
 
@@ -264,6 +266,42 @@ describe('LyricPipeline & LlmJudge', () => {
     expect(result.stylePrompt).toBe('indie pop, midtempo, 100 BPM')
     expect(result.excludeStyles).toBe('metal')
     expect(result.notes).toContain('Keep original Style')
+  })
+
+  it('passes both Original song idea and Rescue notes into the Rescue prompt builder and passes', async () => {
+    const promptBlock = formatRescuePromptBlock(sampleRescueInput)
+    expect(promptBlock).toContain(
+      'ORIGINAL SONG IDEA / INTENT (preserve this meaning, story, POV, and emotional core):',
+    )
+    expect(promptBlock).toContain(sampleRescueInput.originalIdea!)
+    expect(promptBlock).toContain(
+      'RESCUE NOTES / WHAT TO FIX (specific edits/fixes to prioritize):',
+    )
+    expect(promptBlock).toContain(sampleRescueInput.creatorNotes!)
+
+    const { client, calls } = makeFakeClient((opts) => {
+      if (opts.system.includes('lyric diagnostician')) {
+        return JSON.stringify({ summary: 'Cut neon.', keep: ['coat'], fix: ['verse 1'] })
+      }
+      if (opts.system.includes('final Suno optimizer')) {
+        return JSON.stringify({ title: 'Old Coat', lyrics: kGoodLyrics, notes: '' })
+      }
+      if (opts.system.includes('Style remaster engineer')) {
+        return JSON.stringify({ style: 'indie pop, dry drums, 100 BPM', exclude_styles: 'metal' })
+      }
+      return kGoodLyrics
+    })
+
+    const pipeline = new LyricPipeline(client)
+    await pipeline.rescue({ input: sampleRescueInput })
+
+    // Diagnose (0), Rewrite (1), Anti-slop (2), and Style remaster (4) all receive both fields
+    for (const idx of [0, 1, 2, 4]) {
+      expect(calls[idx].user).toContain('ORIGINAL SONG IDEA / INTENT')
+      expect(calls[idx].user).toContain(sampleRescueInput.originalIdea!)
+      expect(calls[idx].user).toContain('RESCUE NOTES / WHAT TO FIX')
+      expect(calls[idx].user).toContain(sampleRescueInput.creatorNotes!)
+    }
   })
 
   it('supports Cancel and Resume checkpointing skipping completed passes', async () => {

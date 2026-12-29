@@ -54,6 +54,7 @@ export interface LyricRescueInput {
   lyrics: string
   stylePrompt?: string
   excludeStyles?: string
+  originalIdea?: string
   creatorNotes?: string
   targetBpm?: number | null
   preserveStructureStrictly?: boolean

@@ -718,6 +718,7 @@ export function RescueIntake({
     lyrics: '',
     stylePrompt: '',
     excludeStyles: '',
+    originalIdea: '',
     creatorNotes: '',
     targetBpm: null,
     preserveStructureStrictly: true,
@@ -728,6 +729,18 @@ export function RescueIntake({
     remasterStyle: true,
   }
 
+  const wandIdeaContext =
+    [
+      rescue.originalIdea?.trim()
+        ? `Original song idea / intent:\n${rescue.originalIdea.trim()}`
+        : '',
+      rescue.creatorNotes?.trim()
+        ? `Rescue notes / what to fix:\n${rescue.creatorNotes.trim()}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n') || undefined
+
   const activePreset = matchRescuePreset(rescue)
 
   function updateRescue(patch: Partial<LyricRescueInput>) {
@@ -735,7 +748,12 @@ export function RescueIntake({
     onChange({
       ...idea,
       mode: 'rescue',
-      rawIdea: nextRescue.creatorNotes || nextRescue.title || idea.rawIdea || 'Lyric Rescue',
+      rawIdea:
+        nextRescue.originalIdea ||
+        nextRescue.creatorNotes ||
+        nextRescue.title ||
+        idea.rawIdea ||
+        'Lyric Rescue',
       rescue: nextRescue,
     })
   }
@@ -780,7 +798,7 @@ export function RescueIntake({
                   lyrics: rescue.lyrics,
                   stylePrompt: rescue.stylePrompt,
                   excludeStyles: rescue.excludeStyles,
-                  idea: rescue.creatorNotes,
+                  idea: wandIdeaContext,
                   targetBpm: rescue.targetBpm ?? idea.targetBpm,
                 },
                 onApplyValue: (nextVal) => updateRescue({ title: nextVal }),
@@ -874,15 +892,28 @@ export function RescueIntake({
       </section>
 
       <div className="space-y-1.5">
+        <label htmlFor="rescue-original-idea" className="block text-xs font-medium text-text">
+          Original song idea / intent
+        </label>
+        <AutoGrowTextarea
+          id="rescue-original-idea"
+          minRows={2}
+          value={rescue.originalIdea ?? ''}
+          onChange={(e) => updateRescue({ originalIdea: e.target.value })}
+          placeholder="What was this song originally about? Story, POV, tone, or the original prompt you gave Suno..."
+        />
+      </div>
+
+      <div className="space-y-1.5">
         <label htmlFor="rescue-notes" className="block text-xs font-medium text-text">
-          Your intent / thoughts
+          Rescue notes / what to fix
         </label>
         <AutoGrowTextarea
           id="rescue-notes"
           minRows={2}
           value={rescue.creatorNotes ?? ''}
           onChange={(e) => updateRescue({ creatorNotes: e.target.value })}
-          placeholder="Keep the late-night tone, cut the neon clichés."
+          placeholder="Keep the late-night tone, cut the neon clichés, smooth out Verse 2."
         />
         <div className="flex flex-wrap gap-1.5 pt-0.5">
           {RESCUE_INTENT_STARTERS.map((starter) => (
@@ -919,7 +950,7 @@ export function RescueIntake({
                     title: rescue.title,
                     stylePrompt: rescue.stylePrompt,
                     excludeStyles: rescue.excludeStyles,
-                    idea: rescue.creatorNotes,
+                    idea: wandIdeaContext,
                     targetBpm: rescue.targetBpm ?? idea.targetBpm,
                   },
                   onApplyValue: (nextVal) => updateRescue({ lyrics: nextVal }),
@@ -956,7 +987,7 @@ export function RescueIntake({
                     title: rescue.title,
                     lyrics: rescue.lyrics,
                     excludeStyles: rescue.excludeStyles,
-                    idea: rescue.creatorNotes,
+                    idea: wandIdeaContext,
                     targetBpm: rescue.targetBpm ?? idea.targetBpm,
                   },
                   onApplyValue: (nextVal) => updateRescue({ stylePrompt: nextVal }),
@@ -989,7 +1020,7 @@ export function RescueIntake({
                     title: rescue.title,
                     lyrics: rescue.lyrics,
                     stylePrompt: rescue.stylePrompt,
-                    idea: rescue.creatorNotes,
+                    idea: wandIdeaContext,
                   },
                   onApplyValue: (nextVal) => updateRescue({ excludeStyles: nextVal }),
                 })

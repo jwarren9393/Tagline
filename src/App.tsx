@@ -69,6 +69,7 @@ function createBlankRescueIdea(): SongIdea {
       lyrics: '',
       stylePrompt: '',
       excludeStyles: '',
+      originalIdea: '',
       creatorNotes: '',
       targetBpm: null,
       preserveStructureStrictly: true,
@@ -239,7 +240,12 @@ export default function App() {
       ...rescueIdea,
       mode: 'rescue',
       isDirectPaste: true,
-      rawIdea: rescue?.creatorNotes || title || rescueIdea.rawIdea || 'Direct Suno paste',
+      rawIdea:
+        rescue?.originalIdea ||
+        rescue?.creatorNotes ||
+        title ||
+        rescueIdea.rawIdea ||
+        'Direct Suno paste',
       rescue: {
         ...rescue,
         title,

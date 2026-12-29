@@ -1056,10 +1056,12 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     expect(heavyBtn).toHaveAttribute('aria-pressed', 'false')
     expect(vibeBtn).toHaveAttribute('aria-pressed', 'false')
 
-    // Intent starter chips populate & append cleanly
-    const notesBox = screen.getByLabelText('Your intent / thoughts')
+    // Intent starter chips populate & append cleanly into Rescue notes without touching Original song idea
+    const originalIdeaBox = screen.getByLabelText('Original song idea / intent')
+    const notesBox = screen.getByLabelText('Rescue notes / what to fix')
     await user.click(screen.getByRole('button', { name: 'More emotional punch' }))
     expect(notesBox).toHaveValue('More emotional punch')
+    expect(originalIdeaBox).toHaveValue('')
     await user.click(screen.getByRole('button', { name: 'Suno rushed Verse 2' }))
     expect(notesBox).toHaveValue('More emotional punch. Suno rushed Verse 2')
     // Clicking same chip again does not duplicate it
@@ -1086,7 +1088,18 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     // Rescue tab fields start empty with placeholders
     await user.click(screen.getByRole('button', { name: 'Rescue' }))
     expect(screen.getByLabelText('Title (optional)')).toHaveValue('')
-    expect(screen.getByLabelText('Your intent / thoughts')).toHaveValue('')
+    const rescueOriginalIdea = screen.getByLabelText('Original song idea / intent')
+    expect(rescueOriginalIdea).toHaveValue('')
+    expect(rescueOriginalIdea).toHaveAttribute(
+      'placeholder',
+      'What was this song originally about? Story, POV, tone, or the original prompt you gave Suno...',
+    )
+    const rescueNotes = screen.getByLabelText('Rescue notes / what to fix')
+    expect(rescueNotes).toHaveValue('')
+    expect(rescueNotes).toHaveAttribute(
+      'placeholder',
+      'Keep the late-night tone, cut the neon clichés, smooth out Verse 2.',
+    )
     expect(screen.getByRole('textbox', { name: /Original lyrics/i })).toHaveValue('')
     expect(screen.getByLabelText('Original Style (optional)')).toHaveValue('')
     expect(screen.getByLabelText('Original Exclude (optional)')).toHaveValue('')

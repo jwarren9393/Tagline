@@ -301,7 +301,16 @@ export function formatIdeaPromptBlock(idea: SongIdea): string {
 export function formatRescuePromptBlock(input: LyricRescueInput): string {
   const lines: string[] = []
   if (input.title?.trim()) lines.push(`ORIGINAL TITLE: ${input.title.trim()}`)
-  if (input.creatorNotes?.trim()) lines.push(`CREATOR INTENT / NOTES:\n${input.creatorNotes.trim()}`)
+  if (input.originalIdea?.trim()) {
+    lines.push(
+      `ORIGINAL SONG IDEA / INTENT (preserve this meaning, story, POV, and emotional core):\n${input.originalIdea.trim()}`,
+    )
+  }
+  if (input.creatorNotes?.trim()) {
+    lines.push(
+      `RESCUE NOTES / WHAT TO FIX (specific edits/fixes to prioritize):\n${input.creatorNotes.trim()}`,
+    )
+  }
   if (typeof input.targetBpm === 'number' && Number.isFinite(input.targetBpm)) {
     lines.push(`TARGET BPM: ${Math.round(input.targetBpm)}`)
   }
@@ -1077,11 +1086,12 @@ Rewrite the full lyrics now.`,
       lyrics = await runPass({
         index,
         system: SystemPrompts.clicheRewriteSystem(),
-        user: `Anti-slop polish for a RESCUED song (keep identity + creator intent):
+        user: `Anti-slop polish for a RESCUED song (preserve original song idea + prioritize rescue notes):
 
 ${constraints}
 ${lockSection}
-CREATOR NOTES: ${input.creatorNotes?.trim() || '(none)'}
+ORIGINAL SONG IDEA / INTENT: ${input.originalIdea?.trim() || '(none)'}
+RESCUE NOTES / WHAT TO FIX: ${input.creatorNotes?.trim() || '(none)'}
 
 CURRENT LYRICS:
 ${lyrics}`,

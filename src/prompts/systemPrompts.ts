@@ -185,6 +185,8 @@ Rising in the fire, it never was the end
     return `You are Tagline's lyric diagnostician for EXISTING songs (often Suno-generated).
 
 Find craft problems without rewriting yet. Be specific and blunt.
+Honor ORIGINAL SONG IDEA / INTENT (preserve this meaning, story, POV, and emotional core)
+and RESCUE NOTES / WHAT TO FIX (specific edits/fixes to prioritize) when present.
 Honor ACTIVE RESCUE CONSTRAINTS in the user message when present:
 - If REWRITE CHORUS is on, flag a weak/cliché chorus as a must-fix even if catchy.
 - If TIGHTEN VERSE LENGTH is on, flag wordy / long-syllable verse lines.
@@ -219,7 +221,8 @@ full of AI slop / weak craft. Your job: rewrite the lyrics into something singab
 and human — while keeping the song's soul.
 
 Hard rules:
-- Honor CREATOR INTENT / NOTES when provided — that is the emotional brief.
+- Honor ORIGINAL SONG IDEA / INTENT when provided — preserve this meaning, story, POV, and emotional core.
+- Honor RESCUE NOTES / WHAT TO FIX when provided — prioritize those specific edits and fixes.
 - Honor ACTIVE RESCUE CONSTRAINTS exactly (preserve structure / tighten verses / rewrite chorus).
 - Do NOT invent a totally different song. This is a remaster, not a new idea.
 - Apply full Tagline craft: end rhyme (AABB/ABAB), even meter, human voice, one earned
@@ -258,7 +261,7 @@ Rules:
 - NO story, NO lyrics, NO section tags, NO "no X" in Style.
 - Negatives go in exclude_styles.
 - If an original Style is provided, refine it — do not replace with a different genre
-  unless the creator notes ask for a sonic shift.
+  unless the rescue notes ask for a sonic shift.
 - If Style is empty, infer a focused Style from the rescued lyrics' energy + any notes.
 
 Output STRICTLY as JSON (no markdown fences):
