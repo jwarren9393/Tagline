@@ -512,12 +512,12 @@ export function NewSongIntake({
         <label htmlFor="new-vibes" className="block text-xs font-medium text-text-muted">
           Reference vibes (optional)
         </label>
-        <input
+        <AutoGrowTextarea
           id="new-vibes"
+          minRows={2}
           value={idea.referenceVibes ?? ''}
           onChange={(e) => onChange({ ...idea, referenceVibes: e.target.value })}
           placeholder="Warm analog drums, dry close-mic vocal"
-          className="studio-input"
         />
       </div>
 
