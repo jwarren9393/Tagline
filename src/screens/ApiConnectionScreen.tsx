@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import { BrowseModelsSheet } from '@/components/BrowseModelsSheet'
 import { CreditsSheet } from '@/components/CreditsSheet'
+import { UptimeBadge } from '@/components/UptimeBadge'
 import {
   clearApiKey,
   getApiKey,
@@ -23,7 +24,7 @@ import {
   saveSettings,
   setApiKey,
 } from '@/db/taglineDb'
-import { NanoGptCatalogService } from '@/services/nanogptCatalogService'
+import { nanogptCatalogService } from '@/services/nanogptCatalogService'
 import {
   NanoGptCatalogFilters,
   type NanoGptModelInfo,
@@ -45,7 +46,7 @@ function formatPrice(value: number | null): string {
 }
 
 export function ApiConnectionScreen() {
-  const catalogService = useMemo(() => new NanoGptCatalogService(), [])
+  const catalogService = nanogptCatalogService
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS)
   const [apiKeyInput, setApiKeyInput] = useState('')
   const [hasSavedKey, setHasSavedKey] = useState(false)
@@ -483,11 +484,7 @@ export function ApiConnectionScreen() {
                   {Math.round(primaryStats.ttftMs)} ms TTFT
                 </span>
               )}
-              {primaryStats?.uptimePercent !== null && primaryStats?.uptimePercent !== undefined && (
-                <span className="rounded bg-ink-elevated border border-line px-1.5 py-0.5 text-text">
-                  {primaryStats.uptimePercent.toFixed(1)}% uptime
-                </span>
-              )}
+              <UptimeBadge uptimePercent={primaryStats?.uptimePercent} />
             </div>
 
             {capabilityTags.length > 0 && (
@@ -575,6 +572,7 @@ export function ApiConnectionScreen() {
                     {Math.round(fastStats.tokensPerSecond)} TPS
                   </span>
                 )}
+                <UptimeBadge uptimePercent={fastStats?.uptimePercent} />
               </div>
 
               {editingFastId && (

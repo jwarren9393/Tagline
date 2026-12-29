@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { NanoGptCatalogService } from '@/services/nanogptCatalogService'
+import { formatUptimeBadge, parseRuntimeStats } from '@/types/nanogptCatalog'
 import type { NanoGptSettingsAccessor } from '@/services/nanogptClient'
 
 const testSettings: NanoGptSettingsAccessor = {
@@ -81,5 +82,29 @@ describe('NanoGptCatalogService', () => {
     expect(first.uptimePercent).toBe(99)
     expect(second).toEqual(first)
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('normalizes top-level and provider uptime fields and formats uptime badges', () => {
+    expect(parseRuntimeStats({ uptime: 0.99 }).uptimePercent).toBe(99)
+    expect(parseRuntimeStats({ uptime_percent: 85 }).uptimePercent).toBe(85)
+    expect(parseRuntimeStats({ providers: [{ uptime: 0 }] }).uptimePercent).toBe(0)
+    expect(parseRuntimeStats({ providers: [{ tokensPerSecond: 90 }] }).uptimePercent).toBeNull()
+
+    expect(formatUptimeBadge(100)).toEqual({
+      label: '100% up',
+      status: 'healthy',
+      percent: 100,
+    })
+    expect(formatUptimeBadge(85)).toEqual({
+      label: '85% up',
+      status: 'degraded',
+      percent: 85,
+    })
+    expect(formatUptimeBadge(0)).toEqual({
+      label: '0% down',
+      status: 'down',
+      percent: 0,
+    })
+    expect(formatUptimeBadge(null)).toBeNull()
   })
 })

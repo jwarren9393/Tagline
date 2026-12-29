@@ -122,6 +122,33 @@ export function parseModelInfo(map: Record<string, unknown>): NanoGptModelInfo {
   }
 }
 
+export interface UptimeBadgeInfo {
+  readonly label: string
+  readonly status: 'healthy' | 'degraded' | 'down'
+  readonly percent: number
+}
+
+function normalizeUptimePercent(raw: number | null): number | null {
+  if (raw === null || !Number.isFinite(raw)) return null
+  const pct = raw >= 0 && raw <= 1 ? raw * 100 : raw
+  return Math.max(0, Math.min(100, pct))
+}
+
+export function formatUptimeBadge(uptimePercent: number | null | undefined): UptimeBadgeInfo | null {
+  if (uptimePercent === null || uptimePercent === undefined || !Number.isFinite(uptimePercent)) {
+    return null
+  }
+  const percent = Math.max(0, Math.min(100, uptimePercent))
+  const rounded = Math.abs(percent - Math.round(percent)) < 0.05 ? String(Math.round(percent)) : percent.toFixed(1)
+  if (percent <= 0) {
+    return { label: '0% down', status: 'down', percent }
+  }
+  if (percent >= 95) {
+    return { label: `${rounded}% up`, status: 'healthy', percent }
+  }
+  return { label: `${rounded}% up`, status: 'degraded', percent }
+}
+
 export function parseRuntimeStats(map: Record<string, unknown>): NanoGptModelRuntimeStats {
   const providers = Array.isArray(map.providers)
     ? map.providers.map(asRecord).filter((p): p is Record<string, unknown> => p !== null)
@@ -129,7 +156,9 @@ export function parseRuntimeStats(map: Record<string, unknown>): NanoGptModelRun
 
   let bestTps: number | null = asNumber(map.tokensPerSecond) ?? asNumber(map.tps)
   let bestTtft: number | null = asNumber(map.ttftMs) ?? asNumber(map.ttft)
-  let bestUptime: number | null = asNumber(map.uptime) ?? asNumber(map.uptimePercent)
+  let bestUptime: number | null = normalizeUptimePercent(
+    asNumber(map.uptime) ?? asNumber(map.uptimePercent) ?? asNumber(map.uptime_percent),
+  )
 
   for (const p of providers) {
     const tps =
@@ -151,9 +180,10 @@ export function parseRuntimeStats(map: Record<string, unknown>): NanoGptModelRun
       bestTtft = ttft
     }
 
-    const uptime = asNumber(p.uptime) ?? asNumber(p.uptimePercent) ?? asNumber(p.uptime_percent)
+    const rawUptime = asNumber(p.uptime) ?? asNumber(p.uptimePercent) ?? asNumber(p.uptime_percent)
+    const uptime = normalizeUptimePercent(rawUptime)
     if (uptime !== null && (bestUptime === null || uptime > bestUptime)) {
-      bestUptime = uptime <= 1 ? uptime * 100 : uptime
+      bestUptime = uptime
     }
   }
 

@@ -435,8 +435,25 @@ export default function App() {
     resumeFromPassId?: string | null
     existingArtifacts?: Record<string, string>
     reviewAgainstActive?: boolean
+    startFresh?: boolean
   }): Promise<void> {
     if (running) return
+    const isResume = Boolean(params.resumeFromPassId)
+    const shouldStartFresh =
+      Boolean(params.startFresh) && !isResume && !params.reviewAgainstActive
+
+    if (shouldStartFresh) {
+      await flushCurrentSession()
+      setActiveSession(null)
+      setSessionIdea(null)
+      setUndoStack([])
+      setRedoStack([])
+      setPendingChange(null)
+      setEditingFromSessionId(null)
+      setPasses([])
+      clearActiveSessionRef()
+    }
+
     setErrorMsg(null)
     setRunning(true)
     setPipelineMode(params.mode)
@@ -444,7 +461,6 @@ export default function App() {
 
     const token = new PipelineCancellationToken()
     cancelRef.current = token
-    const isResume = Boolean(params.resumeFromPassId)
     const baseArtifacts = isResume ? { ...(params.existingArtifacts ?? artifacts) } : {}
     if (!isResume) setArtifacts({})
 
@@ -469,6 +485,7 @@ export default function App() {
             })
 
       const shouldReview =
+        !shouldStartFresh &&
         Boolean(activeSession) &&
         (Boolean(params.reviewAgainstActive) ||
           (editingFromSessionId !== null && editingFromSessionId === activeSession?.id))
@@ -1214,7 +1231,9 @@ export default function App() {
               }}
               running={running}
               onProposeChange={setPendingChange}
-              onSubmit={() => void runPipeline({ mode: 'generate', idea: newIdea })}
+              onSubmit={() =>
+                void runPipeline({ mode: 'generate', idea: newIdea, startFresh: true })
+              }
               onExtractDna={async ({ artist, song, lyricsExcerpt }) => {
                 const settings = await getSettings()
                 return dnaService.extract({
@@ -1289,34 +1308,46 @@ export default function App() {
                   onNewBlankSession={() => void handleNewBlankSession()}
                   busyAction={busyAction}
                 />
+              ) : running ? (
+                <section
+                  aria-label="Generating new song"
+                  className="rounded-xl border border-line bg-ink-elevated p-6 text-center space-y-2"
+                >
+                  <h2 className="font-display text-lg font-semibold text-text">
+                    {pipelineMode === 'rescue'
+                      ? 'Rescuing your song…'
+                      : 'Generating your new song…'}
+                  </h2>
+                  <p className="text-sm text-text-muted">
+                    Lyrics, style, and title will appear here when complete.
+                  </p>
+                </section>
               ) : (
-                !running && (
-                  <section className="rounded-xl border border-line bg-ink-elevated p-6 text-center space-y-3">
-                    <h2 className="font-display text-xl font-semibold text-text">No Active Session</h2>
-                    <p className="text-sm text-text-muted">
-                      Generate a song, run Lyric Rescue, or open a saved session from History.
-                    </p>
-                    <div className="flex flex-wrap justify-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void handleNewBlankSession()}
-                        className="studio-btn-primary text-xs"
-                      >
-                        New blank session
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('new')}
-                        className="studio-btn-outline text-xs"
-                      >
-                        New Song
-                      </button>
-                      <Link to="/history" className="studio-btn-outline text-xs">
-                        Open History
-                      </Link>
-                    </div>
-                  </section>
-                )
+                <section className="rounded-xl border border-line bg-ink-elevated p-6 text-center space-y-3">
+                  <h2 className="font-display text-xl font-semibold text-text">No Active Session</h2>
+                  <p className="text-sm text-text-muted">
+                    Generate a song, run Lyric Rescue, or open a saved session from History.
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleNewBlankSession()}
+                      className="studio-btn-primary text-xs"
+                    >
+                      New blank session
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('new')}
+                      className="studio-btn-outline text-xs"
+                    >
+                      {passes.length > 0 ? 'Back to New' : 'New Song'}
+                    </button>
+                    <Link to="/history" className="studio-btn-outline text-xs">
+                      Open History
+                    </Link>
+                  </div>
+                </section>
               )}
             </div>
           </ErrorBoundary>

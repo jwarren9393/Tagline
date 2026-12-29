@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Loader2, RefreshCw, Search, Star, X } from 'lucide-react'
+import { UptimeBadge } from '@/components/UptimeBadge'
 import { nanogptCatalogService } from '@/services/nanogptCatalogService'
 import {
   NanoGptCatalogFilters,
@@ -278,15 +279,18 @@ export function BrowseModelsSheet({
                         </div>
                         <p className="mt-0.5 truncate font-mono text-xs text-text-muted">{m.id}</p>
                         {hasStats && (
-                          <p className="mt-1.5 text-[11px] text-text-muted">
-                            {stats.tokensPerSecond !== null
-                              ? `${Math.round(stats.tokensPerSecond)} tok/s · `
-                              : ''}
-                            {stats.ttftMs !== null ? `TTFT ${Math.round(stats.ttftMs)}ms · ` : ''}
-                            {stats.uptimePercent !== null
-                              ? `${stats.uptimePercent.toFixed(1)}% uptime`
-                              : ''}
-                          </p>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-text-muted">
+                            {stats.tokensPerSecond !== null && (
+                              <span>{Math.round(stats.tokensPerSecond)} tok/s</span>
+                            )}
+                            {stats.tokensPerSecond !== null && stats.ttftMs !== null && (
+                              <span aria-hidden="true">·</span>
+                            )}
+                            {stats.ttftMs !== null && (
+                              <span>TTFT {Math.round(stats.ttftMs)}ms</span>
+                            )}
+                            <UptimeBadge uptimePercent={stats.uptimePercent} />
+                          </div>
                         )}
                       </div>
 

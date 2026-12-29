@@ -14,7 +14,12 @@ import {
 } from '@/services/llmJudge'
 import { FieldWandService } from '@/services/fieldWand'
 import { NewSongIntake } from '@/components/IntakeForms'
+import { BrowseModelsSheet } from '@/components/BrowseModelsSheet'
+import { ApiConnectionScreen } from '@/screens/ApiConnectionScreen'
 import { HistoryScreen } from '@/screens/HistoryScreen'
+import { LyricPipeline } from '@/services/lyricPipeline'
+import { nanogptCatalogService } from '@/services/nanogptCatalogService'
+import { PipelineCancelledError } from '@/services/nanogptClient'
 import type { InspirationDna, SongIdea } from '@/types/tagline'
 import { useState } from 'react'
 import { db, getApiKey, getSettings, upsertSession } from '@/db/taglineDb'
@@ -1402,5 +1407,268 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     await waitFor(() => {
       expect(screen.getByText('Drafting: deepseek-v4-flash-latest')).toBeInTheDocument()
     })
+  })
+
+  it('clears the previous session on a fresh Generate run, preserves it in History, and shows Back to New on cancel', async () => {
+    const user = userEvent.setup()
+    await upsertSession({
+      id: 'old-session-1',
+      createdAt: '2026-12-28T00:00:00.000Z',
+      updatedAt: '2026-12-28T00:00:00.000Z',
+      idea: { rawIdea: 'Old song idea', mode: 'generate' },
+      result: {
+        title: 'Old Stale Song',
+        lyrics: '[Verse 1]\nStale lyrics that should disappear',
+        stylePrompt: 'stale style',
+        excludeStyles: 'stale exclude',
+      },
+      versions: [
+        {
+          id: 'v-old-1',
+          label: 'Initial Draft',
+          createdAt: '2026-12-28T00:00:00.000Z',
+          title: 'Old Stale Song',
+          lyrics: '[Verse 1]\nStale lyrics that should disappear',
+          stylePrompt: 'stale style',
+          excludeStyles: 'stale exclude',
+          source: 'initial',
+        },
+      ],
+      tags: [],
+    })
+
+    let rejectGenerate: (err: Error) => void = () => {}
+    const generateSpy = vi
+      .spyOn(LyricPipeline.prototype, 'generate')
+      .mockImplementation(async ({ onProgress }) => {
+        onProgress?.([
+          {
+            id: 'draft',
+            label: 'Drafting lyrics',
+            description: 'Drafting song lyrics',
+            status: 'running',
+            output: 'Streaming first lines…',
+          },
+        ])
+        return new Promise((_, reject) => {
+          rejectGenerate = reject
+        })
+      })
+
+    try {
+      render(
+        <MemoryRouter>
+          <App />
+        </MemoryRouter>,
+      )
+
+      // Open the old session from History and make an edit before starting a new Generate run
+      await user.click(screen.getByRole('link', { name: /history/i }))
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Old Stale Song' })).toBeInTheDocument()
+      })
+      await user.click(screen.getByRole('button', { name: 'Old Stale Song' }))
+      await waitFor(() => {
+        expect(screen.getByLabelText('Song title')).toHaveValue('Old Stale Song')
+      })
+
+      const titleInput = screen.getByLabelText('Song title')
+      await user.clear(titleInput)
+      await user.type(titleInput, 'Old Stale Song Edited')
+
+      // Switch to New, enter an idea, and trigger Generate
+      await user.click(screen.getByRole('button', { name: 'New' }))
+      await user.type(screen.getByLabelText('Song idea'), 'A brand new late night highway song')
+      await user.click(screen.getByRole('button', { name: 'Generate Suno-ready output' }))
+
+      // Progress card and placeholder should be visible, and stale session fields hidden
+      await waitFor(() => {
+        expect(screen.getByText('Running multi-pass pipeline…')).toBeInTheDocument()
+      })
+      expect(
+        screen.getByText('Lyrics, style, and title will appear here when complete.'),
+      ).toBeInTheDocument()
+      expect(screen.queryByLabelText('Song title')).not.toBeInTheDocument()
+      expect(screen.queryByLabelText('Lyrics')).not.toBeInTheDocument()
+      expect(screen.queryByLabelText('Style Prompt')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Version history' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'AI Review' })).not.toBeInTheDocument()
+
+      // Prior edited session must already be safely flushed to Dexie History
+      const preserved = await db.sessions.get('old-session-1')
+      expect(preserved?.result.title).toBe('Old Stale Song Edited')
+
+      // Simulate cancelling before any output is saved
+      rejectGenerate(new PipelineCancelledError())
+      await waitFor(() => {
+        expect(
+          screen.getByText('Generation stopped. You can resume from the cancelled pass anytime.'),
+        ).toBeInTheDocument()
+      })
+      expect(screen.getByRole('button', { name: 'Back to New' })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Open History' })).toBeInTheDocument()
+    } finally {
+      generateSpy.mockRestore()
+    }
+  })
+
+  it('displays color-coded uptime badges in BrowseModelsSheet and omits when missing', async () => {
+    const user = userEvent.setup()
+    nanogptCatalogService.clearRuntimeStatsCache()
+
+    const listSpy = vi.spyOn(nanogptCatalogService, 'listModels').mockResolvedValue([
+      {
+        id: 'openai/gpt-4o',
+        name: 'GPT-4o',
+        ownedBy: 'openai',
+        category: 'text',
+        description: '',
+        contextLength: 128000,
+        maxOutputTokens: 16000,
+        inputPricePerMillion: 2.5,
+        outputPricePerMillion: 10,
+        supportsReasoning: false,
+        supportsVision: true,
+        subscriptionIncluded: true,
+      },
+      {
+        id: 'anthropic/claude-flaky',
+        name: 'Claude Flaky',
+        ownedBy: 'anthropic',
+        category: 'text',
+        description: '',
+        contextLength: 200000,
+        maxOutputTokens: 8000,
+        inputPricePerMillion: 3,
+        outputPricePerMillion: 15,
+        supportsReasoning: false,
+        supportsVision: false,
+        subscriptionIncluded: true,
+      },
+      {
+        id: 'deepseek/down-model',
+        name: 'Down Model',
+        ownedBy: 'deepseek',
+        category: 'text',
+        description: '',
+        contextLength: 64000,
+        maxOutputTokens: 8000,
+        inputPricePerMillion: 0.5,
+        outputPricePerMillion: 1,
+        supportsReasoning: false,
+        supportsVision: false,
+        subscriptionIncluded: true,
+      },
+      {
+        id: 'google/no-uptime',
+        name: 'No Uptime',
+        ownedBy: 'google',
+        category: 'text',
+        description: '',
+        contextLength: 128000,
+        maxOutputTokens: 8000,
+        inputPricePerMillion: 1,
+        outputPricePerMillion: 2,
+        supportsReasoning: false,
+        supportsVision: false,
+        subscriptionIncluded: true,
+      },
+    ])
+    const statsSpy = vi
+      .spyOn(nanogptCatalogService, 'fetchRuntimeStats')
+      .mockImplementation(async (modelId) => {
+        if (modelId === 'openai/gpt-4o') {
+          return { tokensPerSecond: 120, ttftMs: 250, uptimePercent: 100, providerCount: 1 }
+        }
+        if (modelId === 'anthropic/claude-flaky') {
+          return { tokensPerSecond: 60, ttftMs: 900, uptimePercent: 85, providerCount: 1 }
+        }
+        if (modelId === 'deepseek/down-model') {
+          return { tokensPerSecond: 0, ttftMs: null, uptimePercent: 0, providerCount: 1 }
+        }
+        return { tokensPerSecond: 80, ttftMs: 400, uptimePercent: null, providerCount: 1 }
+      })
+
+    try {
+      render(
+        <BrowseModelsSheet
+          open={true}
+          title="Browse NanoGPT Models"
+          selectedModel="openai/gpt-4o"
+          favoriteModels={[]}
+          baseUrl="https://nano-gpt.com/api/subscription/v1"
+          onClose={() => {}}
+          onSelect={() => {}}
+          onToggleFavorite={() => {}}
+        />,
+      )
+
+      await waitFor(() => {
+        expect(screen.getByText('GPT-4o')).toBeInTheDocument()
+      })
+
+      const statsButtons = screen.getAllByRole('button', { name: 'Stats' })
+      for (const btn of statsButtons) {
+        await user.click(btn)
+      }
+
+      await waitFor(() => {
+        expect(screen.getByText('100% up')).toBeInTheDocument()
+        expect(screen.getByText('85% up')).toBeInTheDocument()
+        expect(screen.getByText('0% down')).toBeInTheDocument()
+      })
+      expect(screen.getByText('100% up')).toHaveClass('text-mint')
+      expect(screen.getByText('85% up')).toHaveClass('text-amber')
+      expect(screen.getByText('0% down')).toHaveClass('text-danger')
+      expect(screen.getByText('80 tok/s')).toBeInTheDocument()
+    } finally {
+      listSpy.mockRestore()
+      statsSpy.mockRestore()
+    }
+  })
+
+  it('shows uptime badges on both selected AI model and Fast / Prep Model cards in ApiConnectionScreen', async () => {
+    nanogptCatalogService.clearRuntimeStatsCache()
+    await db.kv.put({ key: 'nanogpt_api_key', value: 'sk-test-key' })
+    await db.kv.put({
+      key: 'app_settings',
+      value: {
+        nanogpt_model: 'openai/gpt-4o',
+        nanogpt_use_subscription: true,
+        nanogpt_split_model_enabled: true,
+        nanogpt_fast_model: 'deepseek/deepseek-flash',
+        favorite_models: [],
+        favorite_genres: [],
+        favorite_moods: [],
+      },
+    })
+
+    const listSpy = vi.spyOn(nanogptCatalogService, 'listModels').mockResolvedValue([])
+    const statsSpy = vi
+      .spyOn(nanogptCatalogService, 'fetchRuntimeStats')
+      .mockImplementation(async (modelId) => {
+        if (modelId === 'openai/gpt-4o') {
+          return { tokensPerSecond: 105, ttftMs: 320, uptimePercent: 99, providerCount: 2 }
+        }
+        return { tokensPerSecond: 140, ttftMs: 210, uptimePercent: 0, providerCount: 1 }
+      })
+
+    try {
+      render(
+        <MemoryRouter initialEntries={['/settings/api']}>
+          <ApiConnectionScreen />
+        </MemoryRouter>,
+      )
+
+      await waitFor(() => {
+        expect(screen.getByText('99% up')).toBeInTheDocument()
+        expect(screen.getByText('0% down')).toBeInTheDocument()
+      })
+      expect(screen.getByText('99% up')).toHaveClass('text-mint')
+      expect(screen.getByText('0% down')).toHaveClass('text-danger')
+    } finally {
+      listSpy.mockRestore()
+      statsSpy.mockRestore()
+    }
   })
 })
