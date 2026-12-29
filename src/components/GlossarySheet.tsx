@@ -1,5 +1,16 @@
-import { useEffect, useMemo, useState } from 'react'
-import { BookOpen, Check, Copy, Loader2, Plus, Search, Sparkles, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  BookOpen,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Loader2,
+  Plus,
+  Search,
+  Sparkles,
+  X,
+} from 'lucide-react'
 import {
   GLOSSARY_CATEGORIES,
   searchGlossary,
@@ -86,6 +97,54 @@ function GlossaryDialog({
   >({})
   const [loadingTerm, setLoadingTerm] = useState<string | null>(null)
   const [errorByTerm, setErrorByTerm] = useState<Record<string, string>>({})
+
+  const categoryStripRef = useRef<HTMLDivElement | null>(null)
+  const [canScrollLeft, setCanScrollLeft] = useState(false)
+  const [canScrollRight, setCanScrollRight] = useState(false)
+
+  const updateCategoryScrollState = useCallback(() => {
+    const el = categoryStripRef.current
+    if (!el) {
+      setCanScrollLeft(false)
+      setCanScrollRight(false)
+      return
+    }
+    const maxScrollLeft = el.scrollWidth - el.clientWidth
+    setCanScrollLeft(el.scrollLeft > 1)
+    setCanScrollRight(maxScrollLeft - el.scrollLeft > 1)
+  }, [])
+
+  useEffect(() => {
+    const el = categoryStripRef.current
+    if (!el) return
+
+    updateCategoryScrollState()
+    const observer =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => updateCategoryScrollState())
+        : null
+    observer?.observe(el)
+    window.addEventListener('resize', updateCategoryScrollState)
+
+    const onWheel = (e: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth) return
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return
+      e.preventDefault()
+      el.scrollLeft += e.deltaY
+      updateCategoryScrollState()
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', updateCategoryScrollState)
+      el.removeEventListener('wheel', onWheel)
+    }
+  }, [updateCategoryScrollState])
+
+  const handleScrollCategories = (delta: number) => {
+    categoryStripRef.current?.scrollBy({ left: delta, behavior: 'smooth' })
+  }
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -331,29 +390,78 @@ function GlossaryDialog({
             )}
           </div>
 
-          <div
-            role="group"
-            aria-label="Glossary categories"
-            className="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
-          >
-            {(['All', ...GLOSSARY_CATEGORIES] as const).map((cat) => {
-              const active = category === cat
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setCategory(cat)}
-                  className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                    active
-                      ? 'border-mint bg-mint text-ink font-semibold'
-                      : 'border-line bg-ink-soft text-text-muted hover:text-text'
-                  }`}
-                >
-                  {cat}
-                </button>
-              )
-            })}
+          <div className="relative flex items-center gap-1">
+            {(canScrollLeft || canScrollRight) && (
+              <button
+                type="button"
+                aria-label="Scroll categories left"
+                disabled={!canScrollLeft}
+                onClick={() => handleScrollCategories(-180)}
+                className="hidden sm:inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-line bg-ink-soft text-text-muted hover:text-text hover:border-mint disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+            )}
+
+            <div className="relative flex-1 min-w-0">
+              <div
+                ref={categoryStripRef}
+                role="group"
+                aria-label="Glossary categories"
+                onScroll={updateCategoryScrollState}
+                className="flex gap-1.5 overflow-x-auto no-scrollbar scroll-smooth pb-0.5"
+              >
+                {(['All', ...GLOSSARY_CATEGORIES] as const).map((cat) => {
+                  const active = category === cat
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={(e) => {
+                        setCategory(cat)
+                        e.currentTarget.scrollIntoView?.({
+                          behavior: 'smooth',
+                          block: 'nearest',
+                          inline: 'nearest',
+                        })
+                      }}
+                      className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                        active
+                          ? 'border-mint bg-mint text-ink font-semibold'
+                          : 'border-line bg-ink-soft text-text-muted hover:text-text'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  )
+                })}
+              </div>
+              {canScrollLeft && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 left-0 w-8 bg-gradient-to-r from-ink-elevated to-transparent"
+                />
+              )}
+              {canScrollRight && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-ink-elevated to-transparent"
+                />
+              )}
+            </div>
+
+            {(canScrollLeft || canScrollRight) && (
+              <button
+                type="button"
+                aria-label="Scroll categories right"
+                disabled={!canScrollRight}
+                onClick={() => handleScrollCategories(180)}
+                className="hidden sm:inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-line bg-ink-soft text-text-muted hover:text-text hover:border-mint disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         </div>
 
