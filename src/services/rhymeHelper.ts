@@ -1,4 +1,13 @@
+import { getApiKey, getSettings, resolveFastModel } from '@/db/taglineDb'
+import {
+  NanoGptClient,
+  PipelineCancellationToken,
+  PipelineCancelledError,
+  extractJsonObject,
+} from '@/services/nanogptClient'
 import { SyllableAnalyzer } from '@/services/syllableAnalyzer'
+
+export type RhymeSource = 'ai' | 'datamuse'
 
 export interface RhymeSuggestions {
   readonly query: string
@@ -6,7 +15,15 @@ export interface RhymeSuggestions {
   readonly slantRhymes: readonly string[]
   readonly synonymsBySyllables: Readonly<Record<number, readonly string[]>>
   readonly isEmpty: boolean
+  readonly source?: RhymeSource
   readonly error?: string
+}
+
+export interface RhymeLookupOptions {
+  signal?: AbortSignal
+  client?: NanoGptClient
+  /** Set false to force `/api/rhymes` Datamuse lookup even when an API key is saved. */
+  preferAi?: boolean
 }
 
 const SYNONYM_GROUPS: readonly (readonly string[])[] = [
@@ -107,9 +124,62 @@ function dedupeLists(
   return { perfectRhymes, slantRhymes }
 }
 
+async function fetchAiRhymes(
+  word: string,
+  options: RhymeLookupOptions,
+): Promise<{ perfectRhymes: string[]; slantRhymes: string[] }> {
+  const settings = await getSettings()
+  const model = resolveFastModel(settings)
+  const client = options.client ?? new NanoGptClient()
+
+  const cancelToken = new PipelineCancellationToken()
+  const onAbort = () => cancelToken.cancel()
+  if (options.signal) {
+    if (options.signal.aborted) {
+      cancelToken.cancel()
+    } else {
+      options.signal.addEventListener('abort', onAbort, { once: true })
+    }
+  }
+
+  try {
+    const raw = await client.chat({
+      system: [
+        'You are a songwriting rhyming dictionary.',
+        'Return ONLY a compact JSON object with exactly two arrays of lowercase single words:',
+        '{"perfectRhymes": [...], "slantRhymes": [...]}',
+        'Rules: 10–14 everyday, singable perfect rhymes and 10–14 natural slant/near rhymes.',
+        'Do not include the target word, duplicates, explanations, or markdown.',
+      ].join(' '),
+      user: `Target word: ${word}`,
+      temperature: 0.35,
+      maxTokens: 280,
+      model,
+      cancelToken,
+    })
+
+    const parsed = extractJsonObject(raw)
+    return dedupeLists(
+      word,
+      parsed.perfectRhymes ?? parsed.perfect_rhymes ?? parsed.perfect,
+      parsed.slantRhymes ?? parsed.slant_rhymes ?? parsed.slant,
+    )
+  } finally {
+    options.signal?.removeEventListener('abort', onAbort)
+  }
+}
+
+function isAbortError(err: unknown): boolean {
+  return (
+    err instanceof PipelineCancelledError ||
+    (err instanceof DOMException && err.name === 'AbortError')
+  )
+}
+
 /**
- * Songwriting rhyme helper backed by `/api/rhymes` (Datamuse phonetic proxy)
- * plus local syllable-grouped synonyms.
+ * Songwriting rhyme helper backed by NanoGPT (`fastModel` / active model) when an
+ * API key is configured, with Datamuse `/api/rhymes` as the fallback (and primary
+ * engine when no API key is stored), plus local syllable-grouped synonyms.
  */
 export const RhymeHelper = {
   normalizeQuery,
@@ -120,7 +190,16 @@ export const RhymeHelper = {
     return getSynonymsBySyllables(word)
   },
 
-  async lookup(rawWord: string, signal?: AbortSignal): Promise<RhymeSuggestions> {
+  async lookup(
+    rawWord: string,
+    signalOrOptions?: AbortSignal | RhymeLookupOptions,
+  ): Promise<RhymeSuggestions> {
+    const options: RhymeLookupOptions =
+      signalOrOptions instanceof AbortSignal
+        ? { signal: signalOrOptions }
+        : (signalOrOptions ?? {})
+    const { signal, preferAi = true } = options
+
     const word = normalizeQuery(rawWord)
     if (!word) {
       return {
@@ -134,6 +213,30 @@ export const RhymeHelper = {
 
     const synonymsBySyllables = getSynonymsBySyllables(word)
 
+    // 1. Prefer lightweight NanoGPT lookup when an API key is configured.
+    if (preferAi) {
+      const apiKey = await getApiKey()
+      if (apiKey && apiKey.trim().length > 0) {
+        try {
+          const { perfectRhymes, slantRhymes } = await fetchAiRhymes(word, options)
+          if (perfectRhymes.length > 0 || slantRhymes.length > 0) {
+            return {
+              query: word,
+              perfectRhymes,
+              slantRhymes,
+              synonymsBySyllables,
+              isEmpty: false,
+              source: 'ai',
+            }
+          }
+        } catch (err) {
+          if (isAbortError(err)) throw err
+          // Fall through to Datamuse proxy fallback.
+        }
+      }
+    }
+
+    // 2. Datamuse `/api/rhymes` proxy (default when no key is stored, or fallback).
     try {
       const response = await fetch(`/api/rhymes?word=${encodeURIComponent(word)}`, {
         method: 'GET',
@@ -148,10 +251,13 @@ export const RhymeHelper = {
           slantRhymes: [],
           synonymsBySyllables,
           isEmpty: Object.keys(synonymsBySyllables).length === 0,
+          source: 'datamuse',
           error:
-            response.status >= 500
-              ? 'Rhyme service is temporarily unavailable. Check your connection and try again.'
-              : 'Could not look up rhymes for that word.',
+            response.status === 429
+              ? 'Rhyme service is busy right now. Wait a moment and try again.'
+              : response.status >= 500
+                ? 'Rhyme service is temporarily unavailable. Check your connection or add a NanoGPT API key for AI rhyme lookup.'
+                : 'Could not look up rhymes for that word.',
         }
       }
 
@@ -174,9 +280,10 @@ export const RhymeHelper = {
           perfectRhymes.length === 0 &&
           slantRhymes.length === 0 &&
           Object.keys(synonymsBySyllables).length === 0,
+        source: 'datamuse',
       }
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
+      if (isAbortError(err)) {
         throw err
       }
       return {
@@ -185,6 +292,7 @@ export const RhymeHelper = {
         slantRhymes: [],
         synonymsBySyllables,
         isEmpty: Object.keys(synonymsBySyllables).length === 0,
+        source: 'datamuse',
         error: 'Rhyme lookup requires an internet connection. Try again when you are back online.',
       }
     }

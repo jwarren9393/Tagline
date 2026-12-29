@@ -597,49 +597,6 @@ export default function App() {
     setPendingChange(null)
   }
 
-  async function handleMakeMoreSpecific(): Promise<void> {
-    if (!activeSession || busyAction) return
-    setBusyAction('specific')
-    setErrorMsg(null)
-    try {
-      const nextLyrics = await pipeline.makeMoreSpecific(activeSession.result.lyrics)
-      setPendingChange({
-        id: `chg_${Date.now()}`,
-        label: 'Make more specific',
-        source: 'refine',
-        baseResult: activeSession.result,
-        proposedResult: { ...activeSession.result, lyrics: nextLyrics },
-      })
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Refinement failed.')
-    } finally {
-      setBusyAction(null)
-    }
-  }
-
-  async function handleRegenerateSection(sectionTag: string): Promise<void> {
-    if (!activeSession || busyAction) return
-    setBusyAction('section')
-    setErrorMsg(null)
-    try {
-      const nextLyrics = await pipeline.regenerateSection({
-        lyrics: activeSession.result.lyrics,
-        sectionTag,
-      })
-      setPendingChange({
-        id: `chg_${Date.now()}`,
-        label: `Regen ${sectionTag}`,
-        source: 'section',
-        baseResult: activeSession.result,
-        proposedResult: { ...activeSession.result, lyrics: nextLyrics },
-      })
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Section regeneration failed.')
-    } finally {
-      setBusyAction(null)
-    }
-  }
-
   async function handleRunJudge(): Promise<void> {
     if (!activeSession || busyAction) return
     setBusyAction('judge')
@@ -1024,8 +981,6 @@ export default function App() {
                   onSelectVersion={handleSelectVersion}
                   onDeleteVersion={handleDeleteVersion}
                   onKeepCurrentOnly={handleKeepCurrentOnlyVersion}
-                  onMakeMoreSpecific={handleMakeMoreSpecific}
-                  onRegenerateSection={handleRegenerateSection}
                   onRunJudge={handleRunJudge}
                   onRefineWholeSong={handleRefineWholeSong}
                   onApplyReviewSelection={handleApplyReviewSelection}

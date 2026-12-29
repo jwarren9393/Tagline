@@ -1,5 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { db } from '@/db/taglineDb'
+// @vitest-environment happy-dom
+import { createElement } from 'react'
+import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { db, setApiKey } from '@/db/taglineDb'
+import { SongwritingScreen } from '@/screens/SongwritingScreen'
+import type { NanoGptClient } from '@/services/nanogptClient'
 import {
   createBlankDraft,
   deleteDraftWithMemos,
@@ -23,6 +29,15 @@ import {
 } from '@/services/voiceMemoService'
 
 describe('RhymeHelper', () => {
+  beforeEach(async () => {
+    await Promise.all([db.kv.clear(), db.drafts.clear(), db.voiceMemos.clear()])
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+  })
+
   it('fetches phonetic rhymes from /api/rhymes, deduplicates lists, and keeps local synonyms', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       Response.json({
@@ -70,6 +85,86 @@ describe('RhymeHelper', () => {
     } finally {
       fetchSpy.mockRestore()
     }
+  })
+
+  it('uses NanoGPT rhyme lookup when an API key is saved and falls back to /api/rhymes on failure', async () => {
+    await setApiKey('sk-rhyme-test')
+    const aiClient = {
+      chat: vi.fn(async () =>
+        JSON.stringify({
+          perfectRhymes: ['name', 'flame', 'same', 'name'],
+          slantRhymes: ['flame', 'rain', 'lane'],
+        }),
+      ),
+    } as unknown as NanoGptClient
+
+    const aiRes = await RhymeHelper.lookup('same', { client: aiClient })
+    expect(aiRes.source).toBe('ai')
+    expect(aiRes.perfectRhymes).toEqual(['name', 'flame'])
+    expect(aiRes.slantRhymes).toEqual(['rain', 'lane'])
+    expect(aiClient.chat).toHaveBeenCalledTimes(1)
+
+    const failingClient = {
+      chat: vi.fn(async () => {
+        throw new Error('rate limited')
+      }),
+    } as unknown as NanoGptClient
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      Response.json({
+        word: 'same',
+        perfectRhymes: ['game', 'claim'],
+        slantRhymes: ['train'],
+      }),
+    )
+
+    const fallbackRes = await RhymeHelper.lookup('same', { client: failingClient })
+    expect(fallbackRes.source).toBe('datamuse')
+    expect(fallbackRes.perfectRhymes).toEqual(['game', 'claim'])
+    expect(fallbackRes.slantRhymes).toEqual(['train'])
+    expect(fetchSpy).toHaveBeenCalledWith(
+      '/api/rhymes?word=same',
+      expect.objectContaining({ method: 'GET' }),
+    )
+  })
+
+  it('waits for explicit Find or Enter submit in SongwritingScreen Rhyme Helper (no mid-word spam)', async () => {
+    const user = userEvent.setup()
+    const lookupSpy = vi.spyOn(RhymeHelper, 'lookup').mockResolvedValue({
+      query: 'comfort',
+      perfectRhymes: ['effort'],
+      slantRhymes: ['covered'],
+      synonymsBySyllables: {},
+      isEmpty: false,
+      source: 'datamuse',
+    })
+
+    render(createElement(SongwritingScreen))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Rhymes' })).toBeInTheDocument()
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Rhymes' }))
+    const input = screen.getByLabelText('Rhyme lookup word')
+    await user.type(input, 'comfort')
+
+    // Typing mid-word must NOT trigger any lookup call
+    expect(lookupSpy).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Find' }))
+    await waitFor(() => {
+      expect(lookupSpy).toHaveBeenCalledTimes(1)
+    })
+    expect(lookupSpy).toHaveBeenCalledWith('comfort', expect.any(AbortSignal))
+    expect(screen.getByText('effort')).toBeInTheDocument()
+    expect(screen.getByText('covered')).toBeInTheDocument()
+    expect(screen.getByText('Datamuse')).toBeInTheDocument()
+
+    await user.clear(input)
+    await user.type(input, 'same{Enter}')
+    await waitFor(() => {
+      expect(lookupSpy).toHaveBeenCalledTimes(2)
+    })
+    expect(lookupSpy).toHaveBeenLastCalledWith('same', expect.any(AbortSignal))
   })
 })
 

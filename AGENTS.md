@@ -25,12 +25,13 @@ Living document for AI agents working on this repository. **Update `AGENTS.md`, 
 ## Architecture highlights
 
 - **4-tab shell (`New | Rescue | Write | Session`):** Isolated intake states (`newIdea`, `rescueIdea`, `sessionIdea`, `activeSession`) so opening History never clobbers in-progress forms.
-- **Contextual AI Wand (`src/components/FieldWandSheet.tsx`, `src/services/fieldWand.ts`):** Reusable `WandButton` (`✨`) attached directly to fields on all four tabs:
+- **Contextual AI Wand (`src/components/FieldWandSheet.tsx`, `src/services/fieldWand.ts`):** Reusable `WandButton` (`✨`) attached directly to fields on all four tabs, with an editable, scrollable `CURRENT` field sized per field type (`lyrics`, `style`/`exclude`/`idea`, `title`) and 4 one-tap quick-direction preset chips in `lyrics` mode (`More specific`, `Tighter rhymes`, `Trim length`, `Punchier chorus`). Cancel discards edits without touching the underlying field.
   - `New`: Song idea (`idea`), Title hint (`title`)
   - `Rescue`: Title (`title`), Original lyrics (`lyrics`), Original Style (`style`), Original Exclude (`exclude`)
   - `Write`: Working title (`title`), Target genre / mood (`style`), Draft lyrics (`lyrics`)
   - `Session`: Title (`title`), Lyrics (`lyrics`), Style Prompt (`style`), Exclude Styles (`exclude`)
-- **Single-screen Session (`src/components/ResultsWorkspace.tsx`):** Clean scrollable workspace (**Title**, **Lyrics**, **Style Prompt**, **Exclude Styles**, **`AI Review`**) with a single **`Refine whole song`** modal for coordinated cross-field edits (`pipeline.refineWholeSong`), `Versions (N)` popover (cap 20, automatic `Restored:` dedupe, `Original paste` label helper), and `⋯ More` menu.
+- **Single-screen Session (`src/components/ResultsWorkspace.tsx`):** Clean scrollable workspace (**Title**, **Lyrics**, **Style Prompt**, **Exclude Styles**, **`AI Review`**) with exact local Suno character-count gauges (no standalone `Make more specific`, `Regen Section`, or syllable-spread pills — targeted rewrites use the **Lyrics wand** and `Flow check` lives in `Write`), a single **`Refine whole song`** modal for coordinated cross-field edits (`pipeline.refineWholeSong`), `Versions (N)` popover (cap 20, automatic `Restored:` dedupe, `Original paste` label helper), and `⋯ More` menu.
+- **Rhyme Helper (`src/services/rhymeHelper.ts`, `worker/index.ts`, `src/screens/SongwritingScreen.tsx`):** Explicit **Find** / **Enter** submission (no mid-word request spam), NanoGPT `fastModel` lookup when an API key is configured, and hardened `/api/rhymes` Datamuse proxy fallback (clean headers, 6s timeout, 429 handling) plus local syllable-grouped synonyms and one-tap **Replace word** / **Copy**.
 - **Upgraded AI Review (`src/services/llmJudge.ts`, `src/components/EvalPanel.tsx`):** Returns qualitative critique (`Strengths`, selectable `Suggestions`), optional `styleRewrite` / `excludeRewrite` checkboxes, and 3–5 clickable `titleSuggestions` chips. `Apply selected (N)` skips the extra LLM call when only direct field edits are selected and routes all checked items into multi-field `ReviewChangesSheet`.
 - **Multi-field `ReviewChangesSheet.tsx`:** Renders grouped per-field sections (`Title` with selectable chips, `Song Idea` via `ideaDiff`, `Lyrics`, `Style Prompt`, `Exclude Styles`). Non-session wand edits attach an `onApply` callback; session edits push the prior snapshot into `Versions`.
 
@@ -47,6 +48,7 @@ Living document for AI agents working on this repository. **Update `AGENTS.md`, 
 | Session & Blank Paste | `⋯ More` menu, unified collapsible `AI Review`, universal Accept/Reject `ReviewChangesSheet`, ad-lib-safe `SyllableAnalyzer`, auto-deduping `Versions (N)` popover, `New blank session` & direct `Original paste` flow | ✅ Complete |
 | Write Tab QoL | `/api/rhymes` Datamuse proxy, one-tap Replace word, `hasAnalyzableLyrics` Flow check guard, tag strip fade/scroll buttons, draft delete confirm & live `Boneyard (N)` / `Memos (N)` badges | ✅ Complete |
 | Contextual AI Wand & Single-Screen Session | Reusable `FieldWandSheet` + `fieldWand.ts` across all 4 tabs, single-screen Session w/ `Refine whole song` modal, upgraded `AI Review` (Style/Exclude rewrites + 3–5 Title chips), multi-field `ReviewChangesSheet`, living-docs sync | ✅ Complete |
+| Wand UX, Session Cleanup & Rhyme Helper Fix | Editable `CURRENT` field + quick-direction chips in `FieldWandSheet`, removed Session `Make more specific`/`Regen Section`/syllable-spread pills, explicit `Find`/`Enter` Rhyme Helper w/ NanoGPT `fastModel` + hardened `/api/rhymes` fallback, living-docs sync | ✅ Complete |
 
 ## Commands
 

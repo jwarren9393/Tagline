@@ -129,6 +129,7 @@ export function SongwritingScreen({
   })
   const [rhymeLoading, setRhymeLoading] = useState(false)
   const [copiedWord, setCopiedWord] = useState<string | null>(null)
+  const rhymeAbortRef = useRef<AbortController | null>(null)
 
   // Structure tag strip scroll ref
   const tagStripRef = useRef<HTMLDivElement | null>(null)
@@ -369,6 +370,38 @@ export function SongwritingScreen({
     })
   }
 
+  const runRhymeLookup = useCallback(async (rawQuery: string) => {
+    const normalized = RhymeHelper.normalizeQuery(rawQuery)
+    rhymeAbortRef.current?.abort()
+    if (!normalized) {
+      setRhymeSuggestions({
+        query: '',
+        perfectRhymes: [],
+        slantRhymes: [],
+        synonymsBySyllables: {},
+        isEmpty: true,
+      })
+      setRhymeLoading(false)
+      return
+    }
+
+    const controller = new AbortController()
+    rhymeAbortRef.current = controller
+    setRhymeLoading(true)
+    try {
+      const result = await RhymeHelper.lookup(normalized, controller.signal)
+      if (!controller.signal.aborted) {
+        setRhymeSuggestions(result)
+        setRhymeLoading(false)
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return
+      if (!controller.signal.aborted) {
+        setRhymeLoading(false)
+      }
+    }
+  }, [])
+
   const handleOpenRhymeAtCursor = () => {
     if (activeDraft && lyricsRef.current) {
       const el = lyricsRef.current
@@ -376,9 +409,11 @@ export function SongwritingScreen({
       if (found) {
         setActiveWordRange(found)
         setRhymeQuery(found.word)
-      } else {
-        setActiveWordRange(null)
+        setOpenSheet('rhymes')
+        void runRhymeLookup(found.word)
+        return
       }
+      setActiveWordRange(null)
     }
     setOpenSheet('rhymes')
   }
@@ -547,46 +582,11 @@ export function SongwritingScreen({
     }
   }, [flowNotice, liveFlow.hasContent])
 
-  // Async Datamuse rhyme lookup via /api/rhymes with debounce + abort
   useEffect(() => {
-    if (openSheet !== 'rhymes') return
-    const normalized = RhymeHelper.normalizeQuery(rhymeQuery)
-    if (!normalized) {
-      setRhymeSuggestions({
-        query: '',
-        perfectRhymes: [],
-        slantRhymes: [],
-        synonymsBySyllables: {},
-        isEmpty: true,
-      })
-      setRhymeLoading(false)
-      return
-    }
-
-    const controller = new AbortController()
-    setRhymeLoading(true)
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        try {
-          const result = await RhymeHelper.lookup(normalized, controller.signal)
-          if (!controller.signal.aborted) {
-            setRhymeSuggestions(result)
-            setRhymeLoading(false)
-          }
-        } catch (err) {
-          if (err instanceof DOMException && err.name === 'AbortError') return
-          if (!controller.signal.aborted) {
-            setRhymeLoading(false)
-          }
-        }
-      })()
-    }, 200)
-
     return () => {
-      window.clearTimeout(timer)
-      controller.abort()
+      rhymeAbortRef.current?.abort()
     }
-  }, [openSheet, rhymeQuery])
+  }, [])
 
   const boneyardCount = useMemo(() => {
     return (activeDraft?.boneyard ?? '')
@@ -1261,27 +1261,51 @@ export function SongwritingScreen({
               </button>
             </div>
 
-            <input
-              type="text"
-              aria-label="Rhyme lookup word"
-              value={rhymeQuery}
-              onChange={(e) => {
-                setRhymeQuery(e.target.value)
-                setActiveWordRange(null)
+            <form
+              className="flex items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void runRhymeLookup(rhymeQuery)
               }}
-              placeholder="Type a word (e.g., night, fire, rain)…"
-              className="studio-input text-xs"
-            />
+            >
+              <input
+                type="text"
+                aria-label="Rhyme lookup word"
+                value={rhymeQuery}
+                onChange={(e) => {
+                  setRhymeQuery(e.target.value)
+                  setActiveWordRange(null)
+                }}
+                placeholder="Type a word (e.g., night, fire, rain)…"
+                className="studio-input text-xs flex-1"
+              />
+              <button
+                type="submit"
+                disabled={rhymeLoading || !RhymeHelper.normalizeQuery(rhymeQuery)}
+                className="studio-btn-primary text-xs py-2 px-3.5 shrink-0"
+              >
+                {rhymeLoading ? 'Finding…' : 'Find'}
+              </button>
+            </form>
 
             <div className="overflow-y-auto space-y-3">
-              {!rhymeQuery.trim() ? (
+              {!rhymeSuggestions.query && !rhymeLoading ? (
                 <p className="text-xs text-text-muted">
-                  Enter a word or place your cursor on a lyric word and tap Rhymes.
+                  Type a full word and press Enter or tap Find — or place your cursor on a lyric word and tap Rhymes.
                 </p>
               ) : rhymeLoading ? (
                 <p className="text-xs text-text-muted">Looking up rhymes…</p>
               ) : (
                 <>
+                  {rhymeSuggestions.source && (
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-text-muted">
+                      <span>Results for “{rhymeSuggestions.query}”</span>
+                      <span className="rounded-full border border-line bg-ink-soft px-2 py-0.5 text-[10px] font-mono">
+                        {rhymeSuggestions.source === 'ai' ? 'AI' : 'Datamuse'}
+                      </span>
+                    </div>
+                  )}
+
                   {rhymeSuggestions.error && (
                     <div
                       role="alert"

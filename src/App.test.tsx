@@ -12,7 +12,7 @@ import {
   formatJudgeDisplayNotes,
   normalizeJudgeItems,
 } from '@/services/llmJudge'
-import { LyricPipeline } from '@/services/lyricPipeline'
+import { FieldWandService } from '@/services/fieldWand'
 import { db, getApiKey, getSettings, upsertSession } from '@/db/taglineDb'
 import {
   kGoodLyricsFixture as kGoodLyrics,
@@ -300,15 +300,23 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
     expect(screen.getByRole('button', { name: 'AI wand for Style Prompt' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'AI wand for Exclude Styles' })).toBeInTheDocument()
 
-    // Removed features must be absent (including the old Refine Chat tab bar)
+    // Removed features must be absent (including old Refine Chat tab bar, standalone rewrite buttons, and syllable pills)
     expect(screen.queryByRole('button', { name: 'Lyrics & Style' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Refine Chat' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Make more specific' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Regen Section' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Section to regenerate')).not.toBeInTheDocument()
+    expect(screen.queryByText(/\bsyl$/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Share Suno Pack/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /A\/B test/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Lines & Locks/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Diff$/i })).not.toBeInTheDocument()
     expect(screen.queryByText(/Takes & Links/i)).not.toBeInTheDocument()
     expect(screen.queryByLabelText(/Suno feedback notes/i)).not.toBeInTheDocument()
+
+    // Exact Suno character-count gauges remain visible under Lyrics, Style, and Exclude
+    expect(screen.getByText(/\d+\s*\/\s*5000/)).toBeInTheDocument()
+    expect(screen.getAllByText(/\d+\s*\/\s*1000/)).toHaveLength(2)
 
     // Open More menu for New mode labels + Tags + Pass notes
     await user.click(screen.getByRole('button', { name: 'More actions' }))
@@ -628,8 +636,6 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
         canUndo={false}
         canRedo={false}
         onSelectVersion={() => {}}
-        onMakeMoreSpecific={async () => {}}
-        onRegenerateSection={async () => {}}
         onRunJudge={async () => {}}
         onRefineWholeSong={onRefineWholeSong}
         onApplyReviewSelection={onApplyReviewSelection}
@@ -789,9 +795,11 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
 
   it('saves untouched blank session paste as Original paste when accepting an AI edit', async () => {
     const user = userEvent.setup()
-    const spy = vi
-      .spyOn(LyricPipeline.prototype, 'makeMoreSpecific')
-      .mockResolvedValue('[Verse 1]\nCracked vinyl booth by the highway')
+    const spy = vi.spyOn(FieldWandService.prototype, 'run').mockResolvedValue({
+      field: 'lyrics',
+      summary: 'Sharpened imagery.',
+      proposedText: '[Verse 1]\nCracked vinyl booth by the highway',
+    })
 
     try {
       render(
@@ -813,8 +821,9 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
       await user.click(lyricsBox)
       await user.paste('[Verse 1]\nOld booth by the road')
 
-      // Trigger AI rewrite and Accept in ReviewChangesSheet
-      await user.click(screen.getByRole('button', { name: 'Make more specific' }))
+      // Trigger Lyrics wand AI rewrite and Accept in ReviewChangesSheet
+      await user.click(screen.getByRole('button', { name: 'AI wand for Lyrics' }))
+      await user.click(screen.getByRole('button', { name: 'Rewrite lyrics' }))
       await waitFor(() => {
         expect(screen.getByRole('dialog', { name: 'Review Changes' })).toBeInTheDocument()
       })

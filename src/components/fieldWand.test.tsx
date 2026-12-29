@@ -407,4 +407,90 @@ describe('Contextual Field Wand, Multi-Field Review & Upgraded AI Review', () =>
 
     spy.mockRestore()
   })
+
+  it('makes CURRENT editable inside FieldWandSheet, supports lyrics quick-direction chips, and discards edits on Cancel', async () => {
+    const user = userEvent.setup()
+    const runMock = vi.fn(async () => ({
+      field: 'lyrics' as const,
+      summary: 'Tightened.',
+      proposedText: '[Verse 1]\nRewritten from edited source',
+    }))
+    const svc = { run: runMock } as unknown as FieldWandService
+
+    const onClose = vi.fn()
+    const onProposeChange = vi.fn()
+    const onApplyValue = vi.fn()
+
+    const { rerender } = render(
+      <FieldWandSheet
+        request={{
+          field: 'lyrics',
+          label: 'Lyrics',
+          currentValue: '[Verse 1]\nOriginal draft line',
+          onApplyValue,
+        }}
+        onClose={onClose}
+        onProposeChange={onProposeChange}
+        service={svc}
+      />,
+    )
+
+    // Quick-direction chips appear for lyrics mode
+    const chip = screen.getByRole('button', { name: 'Tighter rhymes' })
+    expect(screen.getByRole('button', { name: 'More specific' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Trim length' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Punchier chorus' })).toBeInTheDocument()
+
+    const currentBox = screen.getByLabelText('Current')
+    expect(currentBox).toHaveValue('[Verse 1]\nOriginal draft line')
+    await user.clear(currentBox)
+    await user.click(currentBox)
+    await user.paste('[Verse 1]\nTweaked inside modal')
+
+    // Cancel must discard without calling AI or updating underlying value
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(runMock).not.toHaveBeenCalled()
+    expect(onProposeChange).not.toHaveBeenCalled()
+    expect(onApplyValue).not.toHaveBeenCalled()
+
+    // Re-open, edit CURRENT, tap quick-direction chip, and submit
+    rerender(
+      <FieldWandSheet
+        request={{
+          field: 'lyrics',
+          label: 'Lyrics',
+          currentValue: '[Verse 1]\nOriginal draft line',
+          onApplyValue,
+        }}
+        onClose={onClose}
+        onProposeChange={onProposeChange}
+        service={svc}
+      />,
+    )
+
+    const currentBox2 = screen.getByLabelText('Current')
+    await user.clear(currentBox2)
+    await user.click(currentBox2)
+    await user.paste('[Verse 1]\nTweaked before submit')
+
+    await user.click(chip)
+    const dirBox = screen.getByLabelText('Direction (optional)')
+    expect(dirBox).toHaveValue(
+      'Tighten rhymes and meter across verses and chorus while keeping the core story.',
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Rewrite lyrics' }))
+    await waitFor(() => {
+      expect(runMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          field: 'lyrics',
+          currentValue: '[Verse 1]\nTweaked before submit',
+          instruction:
+            'Tighten rhymes and meter across verses and chorus while keeping the core story.',
+        }),
+      )
+    })
+    expect(onProposeChange).toHaveBeenCalledTimes(1)
+  })
 })

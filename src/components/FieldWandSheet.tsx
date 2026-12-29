@@ -74,6 +74,25 @@ export function FieldWandSheet({
   )
 }
 
+const LYRICS_QUICK_DIRECTIONS: ReadonlyArray<{ label: string; instruction: string }> = [
+  {
+    label: 'More specific',
+    instruction: 'Make lines more specific with concrete imagery and sensory detail.',
+  },
+  {
+    label: 'Tighter rhymes',
+    instruction: 'Tighten rhymes and meter across verses and chorus while keeping the core story.',
+  },
+  {
+    label: 'Trim length',
+    instruction: 'Trim unnecessary words and tighten line lengths for better Suno pacing.',
+  },
+  {
+    label: 'Punchier chorus',
+    instruction: 'Make the chorus punchier, more memorable, and hook-driven.',
+  },
+]
+
 function FieldWandDialog({
   request,
   onClose,
@@ -86,6 +105,7 @@ function FieldWandDialog({
   service?: FieldWandService
 }) {
   const wandService = useMemo(() => service ?? new FieldWandService(), [service])
+  const [currentText, setCurrentText] = useState(request.currentValue)
   const [instruction, setInstruction] = useState('')
   const [running, setRunning] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -168,7 +188,7 @@ function FieldWandDialog({
     try {
       const out = await wandService.run({
         field: request.field,
-        currentValue: request.currentValue,
+        currentValue: currentText,
         instruction,
         context: request.context,
       })
@@ -215,8 +235,6 @@ function FieldWandDialog({
     onProposeChange(change)
   }
 
-  const trimmedPreview = request.currentValue.trim()
-
   return (
     <div
       role="dialog"
@@ -227,7 +245,7 @@ function FieldWandDialog({
         if (e.target === e.currentTarget && !running) onClose()
       }}
     >
-      <div className="w-full max-w-md rounded-t-2xl sm:rounded-2xl border border-line bg-ink-elevated shadow-2xl overflow-hidden flex flex-col max-h-[85dvh]">
+      <div className="w-full max-w-lg rounded-t-2xl sm:rounded-2xl border border-line bg-ink-elevated shadow-2xl overflow-hidden flex flex-col max-h-[90dvh]">
         <div className="flex items-start justify-between gap-3 px-4 py-3.5 border-b border-line shrink-0">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
@@ -255,18 +273,68 @@ function FieldWandDialog({
         <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-3">
           <p className="text-xs text-text-muted leading-relaxed">{meta.description}</p>
 
-          {trimmedPreview && (
-            <div className="rounded-lg border border-line bg-ink-soft px-3 py-2 space-y-0.5">
-              <div className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">
-                Current
-              </div>
-              <p className="text-xs text-text line-clamp-3 whitespace-pre-wrap break-words font-mono">
-                {trimmedPreview}
-              </p>
-            </div>
-          )}
+          <div className="space-y-1.5">
+            <label
+              htmlFor="field-wand-current"
+              className="block text-[10px] font-semibold uppercase tracking-wide text-text-muted"
+            >
+              Current
+            </label>
+            {request.field === 'title' ? (
+              <input
+                id="field-wand-current"
+                type="text"
+                value={currentText}
+                onChange={(e) => setCurrentText(e.target.value)}
+                placeholder="Current title (optional)"
+                className="studio-input text-sm font-medium py-2"
+              />
+            ) : request.field === 'lyrics' ? (
+              <textarea
+                id="field-wand-current"
+                rows={12}
+                value={currentText}
+                onChange={(e) => setCurrentText(e.target.value)}
+                placeholder="Paste or edit lyrics here before running the AI wand…"
+                className="studio-input max-h-[42vh] overflow-y-auto resize-y font-mono text-xs leading-relaxed"
+              />
+            ) : (
+              <textarea
+                id="field-wand-current"
+                rows={5}
+                value={currentText}
+                onChange={(e) => setCurrentText(e.target.value)}
+                placeholder={`Current ${meta.label.toLowerCase()} (optional)`}
+                className="studio-input max-h-[28vh] overflow-y-auto resize-y text-xs leading-relaxed"
+              />
+            )}
+          </div>
 
           <div className="space-y-1.5">
+            {request.field === 'lyrics' && (
+              <div
+                aria-label="Quick directions"
+                className="flex flex-wrap gap-1.5 pb-0.5"
+              >
+                {LYRICS_QUICK_DIRECTIONS.map((chip) => {
+                  const active = instruction === chip.instruction
+                  return (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      onClick={() => setInstruction(chip.instruction)}
+                      className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                        active
+                          ? 'border-amber bg-amber/15 text-amber'
+                          : 'border-line bg-ink-soft text-text-muted hover:text-text hover:border-amber/60'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
             <label
               htmlFor="field-wand-instruction"
               className="block text-xs font-medium text-text"

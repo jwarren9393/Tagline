@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   BookmarkPlus,
   ChevronDown,
@@ -34,9 +34,7 @@ import {
   safeFileBase,
 } from '@/backup/exportService'
 import { db } from '@/db/taglineDb'
-import { extractSectionTags } from '@/services/diffService'
 import { SunoLimits, type SunoCharGauge } from '@/services/sunoLimits'
-import { SyllableAnalyzer } from '@/services/syllableAnalyzer'
 import type {
   GenerationResult,
   GenerationSession,
@@ -59,8 +57,6 @@ interface ResultsWorkspaceProps {
   onSelectVersion: (version: SongVersion) => void
   onDeleteVersion?: (versionId: string) => void
   onKeepCurrentOnly?: () => void
-  onMakeMoreSpecific: () => Promise<void>
-  onRegenerateSection: (sectionTag: string) => Promise<void>
   onRunJudge: () => Promise<void>
   onRefineWholeSong: (message: string, label?: string) => Promise<string>
   onApplyReviewSelection?: (selection: ReviewApplySelection) => Promise<void>
@@ -107,8 +103,6 @@ export function ResultsWorkspace({
   onSelectVersion,
   onDeleteVersion,
   onKeepCurrentOnly,
-  onMakeMoreSpecific,
-  onRegenerateSection,
   onRunJudge,
   onRefineWholeSong,
   onApplyReviewSelection,
@@ -126,7 +120,6 @@ export function ResultsWorkspace({
   const [moreOpen, setMoreOpen] = useState(false)
   const [versionsOpen, setVersionsOpen] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
-  const [sectionTag, setSectionTag] = useState<string>('')
   const [tagInput, setTagInput] = useState('')
 
   // Contextual AI Wand state
@@ -162,15 +155,6 @@ export function ResultsWorkspace({
     document.addEventListener('mousedown', onPointerDown)
     return () => document.removeEventListener('mousedown', onPointerDown)
   }, [versionsOpen])
-
-  const sectionTags = useMemo(() => extractSectionTags(result.lyrics), [result.lyrics])
-  const activeSectionTag =
-    sectionTags.includes(sectionTag) ? sectionTag : (sectionTags[0] ?? '')
-
-  const sylFeedback = useMemo(
-    () => (result.lyrics.trim() ? SyllableAnalyzer.analyze(result.lyrics) : null),
-    [result.lyrics],
-  )
 
   const lyricsGauge = SunoLimits.evaluateLyrics(result.lyrics)
   const styleGauge = SunoLimits.evaluateStyle(result.stylePrompt)
@@ -650,71 +634,8 @@ export function ResultsWorkspace({
           onChange={(e) => onUpdateResult({ ...result, lyrics: e.target.value })}
           className="font-mono text-xs leading-relaxed"
         />
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+        <div className="pt-0.5">
           <GaugePill gauge={lyricsGauge} />
-          {sylFeedback && sylFeedback.sectionSummaries.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {sylFeedback.sectionSummaries.map((sec, idx) => (
-                <span
-                  key={`${sec.tag}-${idx}`}
-                  className={`rounded-full border px-2 py-0.5 text-[10px] font-mono ${
-                    sec.isInconsistent
-                      ? 'border-amber/50 bg-amber/10 text-amber'
-                      : 'border-mint/40 bg-mint/10 text-mint'
-                  }`}
-                >
-                  {sec.tag} {sec.min === sec.max ? `${sec.min}` : `${sec.min}–${sec.max}`} syl
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Rewrite controls directly under Lyrics box */}
-        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-line/60">
-          <button
-            type="button"
-            disabled={Boolean(busyAction)}
-            onClick={onMakeMoreSpecific}
-            className="studio-btn-outline text-xs py-1.5"
-          >
-            {busyAction === 'specific' ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-amber" />
-            ) : (
-              <Wand2 className="h-3.5 w-3.5 text-amber" />
-            )}
-            Make more specific
-          </button>
-
-          {activeSectionTag && (
-            <div className="flex items-center gap-1.5">
-              <select
-                aria-label="Section to regenerate"
-                value={activeSectionTag}
-                onChange={(e) => setSectionTag(e.target.value)}
-                className="studio-input py-1.5 text-xs w-auto"
-              >
-                {sectionTags.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                disabled={Boolean(busyAction)}
-                onClick={() => onRegenerateSection(activeSectionTag)}
-                className="studio-btn-outline text-xs py-1.5"
-              >
-                {busyAction === 'section' ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-amber" />
-                ) : (
-                  <RefreshCw className="h-3.5 w-3.5" />
-                )}
-                Regen Section
-              </button>
-            </div>
-          )}
         </div>
       </section>
 

@@ -199,17 +199,32 @@ async function handleRhymes(request: Request, url: URL): Promise<Response> {
 
   const headers = new Headers({
     Accept: 'application/json',
-    'User-Agent': DNA_USER_AGENT,
   })
 
   try {
+    const fetchInit: RequestInit = {
+      method: 'GET',
+      headers,
+      ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? { signal: AbortSignal.timeout(6000) }
+        : {}),
+    }
     const [perfectRes, slantRes] = await Promise.all([
-      fetch(perfectUrl.toString(), { method: 'GET', headers }),
-      fetch(slantUrl.toString(), { method: 'GET', headers }),
+      fetch(perfectUrl.toString(), fetchInit),
+      fetch(slantUrl.toString(), fetchInit),
     ])
 
     if (!perfectRes.ok && !slantRes.ok) {
-      return jsonNoStore({ error: 'Upstream rhyme lookup failed' }, { status: 502 })
+      const rateLimited = perfectRes.status === 429 || slantRes.status === 429
+      return jsonNoStore(
+        {
+          error: rateLimited
+            ? 'Rhyme service rate limit reached'
+            : 'Upstream rhyme lookup failed',
+          upstreamStatus: perfectRes.status || slantRes.status,
+        },
+        { status: rateLimited ? 429 : 502 },
+      )
     }
 
     const [perfectPayload, slantPayload] = await Promise.all([
