@@ -174,6 +174,8 @@ export interface LlmJudgeSummary {
   readonly excludeRewrite?: string
   readonly titleSuggestions?: readonly string[]
   readonly ranAt: string
+  /** ISO timestamp when suggestions from this review were accepted & applied. */
+  readonly appliedAt?: string
 }
 
 export interface GenerationResult {
@@ -220,6 +222,8 @@ export interface GenerationSession {
   idea: SongIdea
   result: GenerationResult
   evalSummary?: EvalSummary | null
+  /** Archived prior AI Reviews (newest first, capped at 10). */
+  reviewHistory?: LlmJudgeSummary[]
   versions?: SongVersion[]
   pinned?: boolean
   tags?: string[]

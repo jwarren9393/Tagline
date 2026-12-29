@@ -386,7 +386,7 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
 
     expect(screen.getByRole('dialog', { name: 'Review Changes' })).toBeInTheDocument()
     expect(screen.getByText('Old vague line')).toBeInTheDocument()
-    expect(screen.getByText('New concrete line')).toBeInTheDocument()
+    expect(screen.getAllByText('New concrete line').length).toBeGreaterThanOrEqual(2)
 
     await user.click(screen.getByRole('button', { name: 'Accept' }))
     expect(accepted).not.toBeNull()
@@ -841,14 +841,17 @@ describe('App, Settings Hub, Vibe Vault & Parity Flows', () => {
       })
 
       const versionsBtn = screen.getByRole('button', { name: 'Version history' })
-      expect(versionsBtn).toHaveTextContent('Versions (1)')
+      expect(versionsBtn).toHaveTextContent('Versions (2)')
       await user.click(versionsBtn)
       expect(screen.getByRole('menuitem', { name: /1\. Original paste/i })).toBeInTheDocument()
+      expect(screen.getByRole('menuitem', { name: /2\. Lyrics wand edit.*Current/i })).toBeInTheDocument()
 
       const stored = await db.sessions.toArray()
       expect(stored).toHaveLength(1)
       expect(stored[0].versions?.[0].label).toBe('Original paste')
       expect(stored[0].versions?.[0].lyrics).toBe('[Verse 1]\nOld booth by the road')
+      expect(stored[0].versions?.[1].label).toBe('Lyrics wand edit')
+      expect(stored[0].versions?.[1].lyrics).toBe('[Verse 1]\nCracked vinyl booth by the highway')
     } finally {
       spy.mockRestore()
     }

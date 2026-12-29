@@ -27,11 +27,14 @@ import {
 import { promptEval } from '@/services/promptEval'
 import {
   ORIGINAL_PASTE_LABEL,
+  UNSAVED_EDITS_LABEL,
   createVersionSnapshot,
   dedupeVersions,
   deleteVersion,
   didVersionsChange,
+  getDescriptiveVersionLabel,
   getInitialVersionLabel,
+  isSameResultSnapshot,
   keepCurrentOnlyVersion,
   pushVersionSnapshot,
   selectVersionSnapshot,
@@ -706,17 +709,45 @@ export default function App() {
     setUndoStack((s) => [...s.slice(-19), prevResult])
     setRedoStack([])
 
-    const existingVersions = activeSession.versions ?? []
-    const prevVersion = createVersionSnapshot({
-      result: prevResult,
-      label:
-        existingVersions.length === 0
-          ? getInitialVersionLabel(activeSession.idea)
-          : `Before: ${change.label}`,
-      source: existingVersions.length === 0 ? 'initial' : 'edit',
+    let nextVersions = activeSession.versions ?? []
+    if (nextVersions.length === 0) {
+      const initialSnap = createVersionSnapshot({
+        result: prevResult,
+        label: getInitialVersionLabel(activeSession.idea),
+        source: activeSession.idea.mode === 'rescue' ? 'rescue' : 'initial',
+        createdAt: activeSession.createdAt || now,
+      })
+      nextVersions = pushVersionSnapshot(nextVersions, initialSnap)
+    } else if (
+      !nextVersions.some((v) => isSameResultSnapshot(v, prevResult))
+    ) {
+      const unsavedSnap = createVersionSnapshot({
+        result: prevResult,
+        label: UNSAVED_EDITS_LABEL,
+        source: 'edit',
+        createdAt: now,
+      })
+      nextVersions = pushVersionSnapshot(nextVersions, unsavedSnap)
+    }
+
+    const nextResult: GenerationResult =
+      change.fromAiReview && prevResult.llmJudge
+        ? {
+            ...change.proposedResult,
+            llmJudge: {
+              ...prevResult.llmJudge,
+              appliedAt: now,
+            },
+          }
+        : change.proposedResult
+
+    const appliedVersion = createVersionSnapshot({
+      result: nextResult,
+      label: getDescriptiveVersionLabel(change.label),
+      source: change.source,
       createdAt: now,
     })
-    const nextVersions = pushVersionSnapshot(existingVersions, prevVersion)
+    nextVersions = pushVersionSnapshot(nextVersions, appliedVersion)
 
     const nextIdea = change.proposedIdea ?? sessionIdea ?? activeSession.idea
     setSessionIdea(nextIdea)
@@ -725,8 +756,8 @@ export default function App() {
       ...activeSession,
       updatedAt: now,
       idea: nextIdea,
-      result: change.proposedResult,
-      evalSummary: promptEval.evaluateResult(change.proposedResult),
+      result: nextResult,
+      evalSummary: promptEval.evaluateResult(nextResult),
       versions: nextVersions,
     }
     setActiveSession(updated)
@@ -746,7 +777,13 @@ export default function App() {
       const judged = await judge.judge({
         result: activeSession.result,
       })
-      updateActiveResult({
+      const MAX_REVIEW_HISTORY = 10
+      const prevJudge = activeSession.result.llmJudge
+      const nextReviewHistory = prevJudge
+        ? [prevJudge, ...(activeSession.reviewHistory ?? [])].slice(0, MAX_REVIEW_HISTORY)
+        : activeSession.reviewHistory ?? []
+      const now = new Date().toISOString()
+      const nextResult: GenerationResult = {
         ...activeSession.result,
         llmJudge: {
           score: judged.score,
@@ -761,7 +798,20 @@ export default function App() {
             : {}),
           ranAt: judged.ranAt,
         },
-      })
+      }
+      const updated: GenerationSession = {
+        ...activeSession,
+        updatedAt: now,
+        idea: sessionIdea ?? activeSession.idea,
+        result: nextResult,
+        evalSummary: promptEval.evaluateResult(nextResult),
+        reviewHistory: nextReviewHistory,
+      }
+      setActiveSession(updated)
+      if (hasSessionContent(updated.result) || (updated.versions?.length ?? 0) > 0) {
+        saveBlankSession(updated)
+        void persistSession(updated)
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'AI Review failed.')
     } finally {
@@ -933,8 +983,9 @@ export default function App() {
       }
       setPendingChange({
         id: `review_${Date.now()}`,
-        label: 'Apply AI Review changes',
+        label: 'AI Review edits',
         source: 'refine',
+        fromAiReview: true,
         baseResult: activeSession.result,
         proposedResult,
         titleSuggestions: pickedTitle ? titleSuggestions : undefined,
@@ -966,8 +1017,9 @@ export default function App() {
       if (changed) {
         setPendingChange({
           id: `review_${Date.now()}`,
-          label: 'Apply AI Review suggestions',
+          label: 'AI Review edits',
           source: 'refine',
+          fromAiReview: true,
           baseResult: activeSession.result,
           proposedResult: merged,
           titleSuggestions: pickedTitle ? titleSuggestions : undefined,

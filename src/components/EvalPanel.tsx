@@ -14,6 +14,7 @@ export interface ReviewApplySelection {
 
 interface EvalPanelProps {
   llmJudge?: LlmJudgeSummary | null
+  reviewHistory?: readonly LlmJudgeSummary[]
   currentStyle?: string
   currentExclude?: string
   judgeRunning?: boolean
@@ -26,8 +27,20 @@ interface EvalPanelProps {
   onApplySelection?: (selection: ReviewApplySelection) => void
 }
 
+function formatReviewTimestamp(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}
+
 export function EvalPanel({
   llmJudge,
+  reviewHistory = [],
   currentStyle,
   currentExclude,
   judgeRunning = false,
@@ -40,6 +53,8 @@ export function EvalPanel({
   onApplySelection,
 }: EvalPanelProps) {
   const [expanded, setExpanded] = useState(true)
+  const [pastOpen, setPastOpen] = useState(false)
+  const [expandedPastKey, setExpandedPastKey] = useState<string | null>(null)
 
   const strengths = useMemo(
     () => normalizeJudgeItems(llmJudge?.strengths),
@@ -68,7 +83,8 @@ export function EvalPanel({
     return candidate
   }, [llmJudge?.excludeRewrite, currentExclude])
 
-  const selectionKey = `${llmJudge?.ranAt ?? ''}:${fixes.length}:${styleRewrite ?? ''}:${excludeRewrite ?? ''}:${titleSuggestions.join('|')}`
+  const isApplied = Boolean(llmJudge?.appliedAt)
+  const selectionKey = `${llmJudge?.ranAt ?? ''}:${llmJudge?.appliedAt ?? ''}:${fixes.length}:${styleRewrite ?? ''}:${excludeRewrite ?? ''}:${titleSuggestions.join('|')}`
 
   const [internalState, setInternalState] = useState<{
     key: string
@@ -78,7 +94,7 @@ export function EvalPanel({
     pickedTitle: string | null
   }>(() => ({
     key: selectionKey,
-    indices: fixes.map((_, i) => i),
+    indices: isApplied ? [] : fixes.map((_, i) => i),
     includeStyle: false,
     includeExclude: false,
     pickedTitle: null,
@@ -89,7 +105,7 @@ export function EvalPanel({
       ? internalState
       : {
           key: selectionKey,
-          indices: fixes.map((_, i) => i),
+          indices: isApplied ? [] : fixes.map((_, i) => i),
           includeStyle: false,
           includeExclude: false,
           pickedTitle: null,
@@ -234,12 +250,14 @@ export function EvalPanel({
                 setExpanded(true)
                 onRunJudge()
               }}
-              className="studio-btn-outline text-xs py-1.5"
+              className={`${
+                isApplied ? 'studio-btn-primary' : 'studio-btn-outline'
+              } text-xs py-1.5`}
             >
               {judgeRunning ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-amber" />
+                <Loader2 className={`h-3.5 w-3.5 animate-spin ${isApplied ? '' : 'text-amber'}`} />
               ) : (
-                <Sparkles className="h-3.5 w-3.5 text-amber" />
+                <Sparkles className={`h-3.5 w-3.5 ${isApplied ? '' : 'text-amber'}`} />
               )}
               {llmJudge ? 'Re-run AI Review' : 'AI Review'}
             </button>
@@ -263,6 +281,14 @@ export function EvalPanel({
 
       {llmJudge && expanded && (
         <div className="rounded-lg border border-line bg-ink-soft p-3 space-y-3 text-xs">
+          {isApplied && (
+            <div
+              role="status"
+              className="rounded-lg border border-amber/40 bg-amber/10 px-3 py-2 text-xs text-amber"
+            >
+              Applied — these notes are from before your last edit
+            </div>
+          )}
           <p className="text-text leading-relaxed">{llmJudge.summary}</p>
 
           {strengths.length > 0 && (
@@ -381,6 +407,85 @@ export function EvalPanel({
                 })}
               </div>
             </div>
+          )}
+        </div>
+      )}
+
+      {reviewHistory.length > 0 && (
+        <div className="border-t border-line/60 pt-2">
+          <button
+            type="button"
+            aria-expanded={pastOpen}
+            onClick={() => setPastOpen((v) => !v)}
+            className="w-full flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs text-text-muted hover:text-text hover:bg-ink-soft/60 transition-colors cursor-pointer"
+          >
+            <span className="font-medium">Past reviews ({reviewHistory.length})</span>
+            {pastOpen ? (
+              <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+            )}
+          </button>
+
+          {pastOpen && (
+            <ul className="mt-1.5 space-y-1.5">
+              {reviewHistory.map((past, idx) => {
+                const key = `${past.ranAt}-${idx}`
+                const itemOpen = expandedPastKey === key
+                const ts = formatReviewTimestamp(past.ranAt)
+                const scoreText = `${past.score}/${past.maxScore}`
+                const pastStrengths = normalizeJudgeItems(past.strengths)
+                const pastFixes = normalizeJudgeItems(past.fixes)
+                return (
+                  <li
+                    key={key}
+                    className="rounded-lg border border-line/70 bg-ink-soft/50 overflow-hidden"
+                  >
+                    <button
+                      type="button"
+                      aria-expanded={itemOpen}
+                      onClick={() => setExpandedPastKey(itemOpen ? null : key)}
+                      className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-ink-soft transition-colors cursor-pointer"
+                    >
+                      <span className="font-mono text-text truncate">
+                        {scoreText}
+                        {ts ? ` · ${ts}` : ''}
+                      </span>
+                      {itemOpen ? (
+                        <ChevronUp className="h-3.5 w-3.5 shrink-0 text-text-muted" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-text-muted" />
+                      )}
+                    </button>
+                    {itemOpen && (
+                      <div className="border-t border-line/50 px-3 py-2.5 space-y-2 text-xs">
+                        <p className="text-text leading-relaxed">{past.summary}</p>
+                        {pastStrengths.length > 0 && (
+                          <div className="space-y-0.5">
+                            <div className="font-semibold text-mint">Strengths</div>
+                            <ul className="list-disc pl-4 space-y-0.5 text-mint/90">
+                              {pastStrengths.map((s, i) => (
+                                <li key={i}>{s}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                        {pastFixes.length > 0 && (
+                          <div className="space-y-0.5">
+                            <div className="font-semibold text-amber">Suggestions</div>
+                            <ul className="list-disc pl-4 space-y-0.5 text-amber/90">
+                              {pastFixes.map((f, i) => (
+                                <li key={i}>{f}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
           )}
         </div>
       )}

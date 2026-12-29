@@ -38,6 +38,10 @@ import {
 } from '@/backup/exportService'
 import { db } from '@/db/taglineDb'
 import { SunoLimits, type SunoCharGauge } from '@/services/sunoLimits'
+import {
+  getDescriptiveVersionLabel,
+  isSameResultSnapshot,
+} from '@/services/versionHistory'
 import type {
   GenerationResult,
   GenerationSession,
@@ -379,11 +383,7 @@ export function ResultsWorkspace({
                   >
                     <ul className="max-h-64 overflow-y-auto space-y-1">
                       {versions.map((v, i) => {
-                        const isCurrent =
-                          v.title === result.title &&
-                          v.lyrics === result.lyrics &&
-                          v.stylePrompt === result.stylePrompt &&
-                          v.excludeStyles === result.excludeStyles
+                        const isCurrent = isSameResultSnapshot(v, result)
                         return (
                           <li
                             key={v.id}
@@ -400,12 +400,18 @@ export function ResultsWorkspace({
                               }}
                               className="flex-1 min-w-0 text-left cursor-pointer"
                             >
-                              <div className="font-medium text-text truncate">
-                                {i + 1}. {v.label}
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span className="font-medium text-text truncate">
+                                  {i + 1}. {v.label}
+                                </span>
+                                {isCurrent && (
+                                  <span className="shrink-0 rounded-full border border-mint/40 bg-mint/15 px-1.5 py-0.5 text-[10px] font-semibold text-mint leading-none">
+                                    Current
+                                  </span>
+                                )}
                               </div>
                               <div className="text-[10px] text-text-muted">
                                 {formatShortTime(v.createdAt)}
-                                {isCurrent ? ' · Current' : ''}
                               </div>
                             </button>
                             {versions.length > 1 && onDeleteVersion && (
@@ -716,6 +722,7 @@ export function ResultsWorkspace({
 
       <EvalPanel
         llmJudge={result.llmJudge}
+        reviewHistory={session.reviewHistory}
         currentStyle={result.stylePrompt}
         currentExclude={result.excludeStyles}
         judgeRunning={busyAction === 'judge'}
@@ -835,10 +842,21 @@ export function ResultsWorkspace({
         <ReviewChangesSheet
           change={localPendingChange}
           onAccept={(accepted) => {
-            onUpdateResult(accepted.proposedResult, {
-              label: accepted.label,
-              source: accepted.source,
-            })
+            onUpdateResult(
+              accepted.fromAiReview && result.llmJudge
+                ? {
+                    ...accepted.proposedResult,
+                    llmJudge: {
+                      ...result.llmJudge,
+                      appliedAt: new Date().toISOString(),
+                    },
+                  }
+                : accepted.proposedResult,
+              {
+                label: getDescriptiveVersionLabel(accepted.label),
+                source: accepted.source,
+              },
+            )
             setLocalPendingChange(null)
           }}
           onReject={() => setLocalPendingChange(null)}

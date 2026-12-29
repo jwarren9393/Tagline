@@ -1,17 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import {
   computeLineDiff,
+  diffLyricSections,
   extractSectionTags,
+  formatSectionLabel,
   formatUnifiedDiff,
   revertSection,
 } from '@/services/diffService'
 import {
   MAX_SONG_VERSIONS,
   ORIGINAL_PASTE_LABEL,
+  UNSAVED_EDITS_LABEL,
   createVersionSnapshot,
   dedupeVersions,
   deleteVersion,
   formatRestoredLabel,
+  getDescriptiveVersionLabel,
   getInitialVersionLabel,
   keepCurrentOnlyVersion,
   pushVersionSnapshot,
@@ -165,7 +169,7 @@ Edited hook`
     expect(fromUnsaved.nextResult.lyrics).toBe('[Verse 1]\nFirst draft')
     expect(fromUnsaved.nextVersions).toHaveLength(3)
     expect(fromUnsaved.nextVersions[2].lyrics).toBe('[Verse 1]\nUnsaved draft')
-    expect(fromUnsaved.nextVersions[2].label).toBe('Before restore')
+    expect(fromUnsaved.nextVersions[2].label).toBe(UNSAVED_EDITS_LABEL)
   })
 
   it('dedupeVersions collapses duplicate Restored: chains and preserves distinct versions', () => {
@@ -259,5 +263,62 @@ Edited hook`
     )
     expect(getInitialVersionLabel({ mode: 'rescue' })).toBe('Initial Rescue')
     expect(getInitialVersionLabel({ mode: 'generate' })).toBe('Initial Draft')
+  })
+
+  it('diffLyricSections collapses unchanged sections and isolates added/removed lines per section', () => {
+    const before = `[Verse 1]
+Old rain on glass
+Still the same line
+
+[Verse 2]
+Unchanged verse two line
+
+[Chorus]
+Original hook line`
+
+    const after = `[Verse 1]
+Cold sleet on glass
+Still the same line
+
+[Verse 2]
+Unchanged verse two line
+
+[Chorus]
+Original hook line
+
+[Outro]
+Fade on the porch`
+
+    const sections = diffLyricSections(before, after)
+    expect(sections).toHaveLength(4)
+
+    expect(sections[0].tag).toBe('[Verse 1]')
+    expect(sections[0].status).toBe('modified')
+    expect(sections[0].afterContent).toBe('Cold sleet on glass\nStill the same line')
+    expect(sections[0].removedLines).toEqual(['Old rain on glass'])
+    expect(sections[0].addedLines).toEqual(['Cold sleet on glass'])
+
+    expect(sections[1].tag).toBe('[Verse 2]')
+    expect(sections[1].status).toBe('unchanged')
+    expect(formatSectionLabel(sections[1].tag)).toBe('Verse 2')
+
+    expect(sections[2].tag).toBe('[Chorus]')
+    expect(sections[2].status).toBe('unchanged')
+
+    expect(sections[3].tag).toBe('[Outro]')
+    expect(sections[3].status).toBe('added')
+    expect(sections[3].addedLines).toEqual(['Fade on the porch'])
+  })
+
+  it('getDescriptiveVersionLabel maps edit labels cleanly', () => {
+    expect(getDescriptiveVersionLabel('Apply AI Review suggestions')).toBe('AI Review edits')
+    expect(getDescriptiveVersionLabel('Before: Apply AI Review suggestions')).toBe(
+      'AI Review edits',
+    )
+    expect(getDescriptiveVersionLabel('Wand: Lyrics')).toBe('Lyrics wand edit')
+    expect(getDescriptiveVersionLabel('Wand: Style Prompt')).toBe('Style wand edit')
+    expect(getDescriptiveVersionLabel('Wand: Exclude Styles')).toBe('Exclude wand edit')
+    expect(getDescriptiveVersionLabel('Wand: Title')).toBe('Title edit')
+    expect(getDescriptiveVersionLabel('Refine whole song')).toBe('Refine whole song')
   })
 })

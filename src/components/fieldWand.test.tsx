@@ -25,6 +25,7 @@ function fakeClient(response: string): NanoGptClient {
 
 describe('Contextual Field Wand, Multi-Field Review & Upgraded AI Review', () => {
   beforeEach(async () => {
+    localStorage.clear()
     await Promise.all([
       db.sessions.clear(),
       db.vibeVault.clear(),
@@ -376,7 +377,7 @@ describe('Contextual Field Wand, Multi-Field Review & Upgraded AI Review', () =>
       </MemoryRouter>,
     )
 
-    await user.click(screen.getByRole('link', { name: /history/i }))
+    await user.click(screen.getByRole('link', { name: 'History' }))
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Bus Window' })).toBeInTheDocument()
     })
@@ -403,7 +404,7 @@ describe('Contextual Field Wand, Multi-Field Review & Upgraded AI Review', () =>
       'stripped indie folk, soft acoustic, 78 BPM',
     )
     expect(screen.getByLabelText('Exclude Styles')).toHaveValue('glossy pop, heavy drums')
-    expect(screen.getByRole('button', { name: 'Version history' })).toHaveTextContent('Versions (1)')
+    expect(screen.getByRole('button', { name: 'Version history' })).toHaveTextContent('Versions (2)')
 
     spy.mockRestore()
   })
@@ -492,5 +493,219 @@ describe('Contextual Field Wand, Multi-Field Review & Upgraded AI Review', () =>
       )
     })
     expect(onProposeChange).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders ReviewChangesSheet lyrics By section with collapsed unchanged sections, Changes block, and Full lyrics toggle', async () => {
+    const user = userEvent.setup()
+
+    const change: PendingSongChange = {
+      id: 'sec-diff-1',
+      label: 'Lyrics wand edit',
+      source: 'refine',
+      baseResult: {
+        title: 'Porch Light',
+        lyrics: `[Verse 1]\nOld vague opener\nKept line one\n\n[Verse 2]\nSteady unchanged verse\n\n[Chorus]\nSing it loud`,
+        stylePrompt: 'indie folk',
+        excludeStyles: '',
+      },
+      proposedResult: {
+        title: 'Porch Light',
+        lyrics: `[Verse 1]\nCold screen door slams\nKept line one\n\n[Verse 2]\nSteady unchanged verse\n\n[Chorus]\nSing it loud`,
+        stylePrompt: 'indie folk',
+        excludeStyles: '',
+      },
+    }
+
+    render(
+      <ReviewChangesSheet
+        change={change}
+        onAccept={() => {}}
+        onReject={() => {}}
+      />,
+    )
+
+    // Default mode is By section
+    expect(screen.getByRole('button', { name: 'By section' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    // Unchanged sections are collapsed one-line rows
+    const v2Row = screen.getByRole('button', { name: /Verse 2 — unchanged/i })
+    expect(v2Row).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('Steady unchanged verse')).not.toBeInTheDocument()
+
+    // Tapping unchanged row expands its content
+    await user.click(v2Row)
+    expect(v2Row).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Steady unchanged verse')).toBeInTheDocument()
+
+    // Changed section shows compact Changes in this section block + old/new lines
+    expect(screen.getByText('Changes in this section')).toBeInTheDocument()
+    expect(screen.getByText('Old vague opener')).toBeInTheDocument()
+    expect(screen.getAllByText(/Cold screen door slams/).length).toBeGreaterThanOrEqual(2)
+
+    // Switch to Full lyrics view
+    await user.click(screen.getByRole('button', { name: 'Full lyrics' }))
+    expect(screen.getByRole('button', { name: 'Full lyrics' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(screen.queryByText('Changes in this section')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Full proposed lyrics')).toHaveTextContent(
+      'Cold screen door slams',
+    )
+  })
+
+  it('shows stale banner and unchecks boxes after Accept on AI Review, and expands Past reviews (N)', async () => {
+    const user = userEvent.setup()
+
+    render(
+      <EvalPanel
+        llmJudge={{
+          score: 84,
+          maxScore: 100,
+          summary: 'Fresh pass after edit.',
+          strengths: ['Crisper chorus'],
+          fixes: ['Trim bridge'],
+          styleRewrite: 'indie rock, dry drums',
+          excludeRewrite: 'glossy pop',
+          ranAt: '2026-12-29T08:30:00.000Z',
+          appliedAt: '2026-12-29T08:35:00.000Z',
+        }}
+        reviewHistory={[
+          {
+            score: 72,
+            maxScore: 100,
+            summary: 'Older critique before chorus tweak.',
+            strengths: ['Good title'],
+            fixes: ['Sharpen verse 1'],
+            ranAt: '2026-12-29T07:00:00.000Z',
+          },
+        ]}
+        currentStyle="rock"
+        currentExclude=""
+        onRunJudge={() => {}}
+        onApplySelection={() => {}}
+      />,
+    )
+
+    // Stale banner visible & all checkboxes unchecked
+    expect(
+      screen.getByText('Applied — these notes are from before your last edit'),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Apply selected (0)' })).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: /Trim bridge/i })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Include Style rewrite' })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Include Exclude rewrite' })).not.toBeChecked()
+    expect(screen.getByRole('button', { name: 'Re-run AI Review' })).toBeInTheDocument()
+
+    // Past reviews accordion starts collapsed
+    const pastToggle = screen.getByRole('button', { name: /Past reviews \(1\)/i })
+    expect(pastToggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(pastToggle)
+    expect(pastToggle).toHaveAttribute('aria-expanded', 'true')
+    const itemBtn = screen.getByRole('button', { name: /72\/100/i })
+    await user.click(itemBtn)
+    expect(screen.getByText('Older critique before chorus tweak.')).toBeInTheDocument()
+  })
+
+  it('archives prior AI Review into Past reviews, labels AI Review edits as Current, and avoids duplicate Before restore on version switch', async () => {
+    const user = userEvent.setup()
+    await db.sessions.put({
+      id: 'rev-hist-1',
+      createdAt: '2026-12-29T01:00:00.000Z',
+      updatedAt: '2026-12-29T01:00:00.000Z',
+      idea: { rawIdea: 'Late train', mode: 'rescue', isDirectPaste: true },
+      result: {
+        title: 'Last Train',
+        lyrics: '[Verse 1]\nOriginal line',
+        stylePrompt: 'folk',
+        excludeStyles: '',
+        llmJudge: {
+          score: 70,
+          maxScore: 100,
+          summary: 'Initial review.',
+          strengths: ['Warm tone'],
+          fixes: ['Sharpen line one'],
+          ranAt: '2026-12-29T01:10:00.000Z',
+        },
+      },
+      versions: [
+        {
+          id: 'v-init',
+          label: 'Original paste',
+          createdAt: '2026-12-29T01:00:00.000Z',
+          title: 'Last Train',
+          lyrics: '[Verse 1]\nOriginal line',
+          stylePrompt: 'folk',
+          excludeStyles: '',
+          source: 'edit',
+        },
+      ],
+      tags: [],
+    })
+
+    const judgeSpy = vi.spyOn(LlmJudge.prototype, 'judge').mockResolvedValue({
+      score: 86,
+      maxScore: 100,
+      label: 'AI Review: 86/100',
+      summary: 'Second review.',
+      strengths: ['Tighter imagery'],
+      fixes: ['Swap final rhyme'],
+      styleRewrite: 'warm indie folk, brushed snare',
+      ranAt: '2026-12-29T02:00:00.000Z',
+      toDisplayNotes: () => 'Second review.',
+    })
+
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    )
+
+    await user.click(screen.getByRole('link', { name: 'History' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Last Train' })).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole('button', { name: 'Last Train' }))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Re-run AI Review' })).toBeInTheDocument()
+    })
+
+    // Re-running AI Review archives the first review into Past reviews (1)
+    await user.click(screen.getByRole('button', { name: 'Re-run AI Review' }))
+    await waitFor(() => {
+      expect(screen.getByText('Second review.')).toBeInTheDocument()
+    })
+    expect(screen.getByRole('button', { name: /Past reviews \(1\)/i })).toBeInTheDocument()
+
+    // Uncheck lyric fix, select Style rewrite only, and apply -> direct ReviewChangesSheet
+    await user.click(screen.getByRole('checkbox', { name: /Swap final rhyme/i }))
+    await user.click(screen.getByRole('checkbox', { name: 'Include Style rewrite' }))
+    await user.click(screen.getByRole('button', { name: 'Apply selected (1)' }))
+    await waitFor(() => {
+      expect(screen.getByRole('dialog', { name: 'Review Changes' })).toBeInTheDocument()
+    })
+    await user.click(screen.getByRole('button', { name: 'Accept' }))
+
+    // Stale banner appears immediately after Accept
+    await waitFor(() => {
+      expect(
+        screen.getByText('Applied — these notes are from before your last edit'),
+      ).toBeInTheDocument()
+    })
+
+    // Versions popover has Original paste + AI Review edits (with Current badge)
+    const versionsBtn = screen.getByRole('button', { name: 'Version history' })
+    expect(versionsBtn).toHaveTextContent('Versions (2)')
+    await user.click(versionsBtn)
+    expect(screen.getByRole('menuitem', { name: /1\. Original paste/i })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: /2\. AI Review edits.*Current/i })).toBeInTheDocument()
+
+    // Switching back to Original paste does NOT create a duplicate "Before restore" entry
+    await user.click(screen.getByRole('menuitem', { name: /1\. Original paste/i }))
+    expect(screen.getByRole('button', { name: 'Version history' })).toHaveTextContent('Versions (2)')
+
+    judgeSpy.mockRestore()
   })
 })

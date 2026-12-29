@@ -1,6 +1,10 @@
 import { useMemo, useState } from 'react'
-import { Check, X } from 'lucide-react'
-import { computeLineDiff } from '@/services/diffService'
+import { Check, ChevronDown, ChevronRight, X } from 'lucide-react'
+import {
+  computeLineDiff,
+  diffLyricSections,
+  formatSectionLabel,
+} from '@/services/diffService'
 import type { GenerationResult, SongIdea, SongVersion } from '@/types/tagline'
 
 export interface PendingSongChange {
@@ -9,6 +13,8 @@ export interface PendingSongChange {
   source: SongVersion['source']
   baseResult: GenerationResult
   proposedResult: GenerationResult
+  /** True when this pending change originated from the AI Review panel. */
+  fromAiReview?: boolean
   /** Optional 3–5 title options rendered as clickable chips so user picks one before Accept. */
   titleSuggestions?: readonly string[]
   /** Optional single-field text diff for non-session fields (e.g., `New` tab Song idea). */
@@ -74,6 +80,183 @@ function FieldDiffBlock({
           ))}
         </div>
       </div>
+    </div>
+  )
+}
+
+function LyricsDiffBlock({
+  before,
+  after,
+  grouped = false,
+}: {
+  before: string
+  after: string
+  grouped?: boolean
+}) {
+  const [viewMode, setViewMode] = useState<'section' | 'full'>('section')
+  const [expandedUnchanged, setExpandedUnchanged] = useState<Record<string, boolean>>({})
+
+  const sections = useMemo(() => diffLyricSections(before, after), [before, after])
+  if (before === after) return null
+
+  const toggleSection = (key: string) => {
+    setExpandedUnchanged((prev) => ({ ...prev, [key]: !prev[key] }))
+  }
+
+  return (
+    <div
+      className={
+        grouped
+          ? 'rounded-xl border border-line bg-ink-soft/40 p-3 space-y-2.5'
+          : 'space-y-2.5'
+      }
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="text-xs font-semibold text-text-muted uppercase tracking-wide">
+          Lyrics
+        </div>
+        <div
+          role="group"
+          aria-label="Lyrics diff view"
+          className="inline-flex rounded-full border border-line bg-ink p-0.5 text-[11px]"
+        >
+          <button
+            type="button"
+            aria-pressed={viewMode === 'section'}
+            onClick={() => setViewMode('section')}
+            className={`rounded-full px-2.5 py-0.5 font-medium transition-colors cursor-pointer ${
+              viewMode === 'section'
+                ? 'bg-mint text-ink'
+                : 'text-text-muted hover:text-text'
+            }`}
+          >
+            By section
+          </button>
+          <button
+            type="button"
+            aria-pressed={viewMode === 'full'}
+            onClick={() => setViewMode('full')}
+            className={`rounded-full px-2.5 py-0.5 font-medium transition-colors cursor-pointer ${
+              viewMode === 'full'
+                ? 'bg-mint text-ink'
+                : 'text-text-muted hover:text-text'
+            }`}
+          >
+            Full lyrics
+          </button>
+        </div>
+      </div>
+
+      {viewMode === 'full' ? (
+        <div
+          aria-label="Full proposed lyrics"
+          className="rounded-lg border border-line bg-ink px-3.5 py-3 font-mono text-xs text-text leading-relaxed whitespace-pre-wrap break-words"
+        >
+          {after.trim() ? after : ' '}
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {sections.map((section) => {
+            const label = formatSectionLabel(section.tag)
+
+            if (section.status === 'unchanged') {
+              const isOpen = Boolean(expandedUnchanged[section.key])
+              return (
+                <div
+                  key={section.key}
+                  className="rounded-lg border border-line/70 bg-ink/60 overflow-hidden"
+                >
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    onClick={() => toggleSection(section.key)}
+                    className="w-full flex items-center justify-between gap-2 px-3 py-1.5 text-left text-xs text-text-muted hover:text-text hover:bg-ink-soft/60 transition-colors cursor-pointer"
+                  >
+                    <span className="truncate">{label} — unchanged</span>
+                    {isOpen ? (
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                    ) : (
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                    )}
+                  </button>
+                  {isOpen && (
+                    <div className="border-t border-line/50 px-3 py-2 font-mono text-xs text-text-muted leading-relaxed whitespace-pre-wrap break-words">
+                      {section.afterContent || ' '}
+                    </div>
+                  )}
+                </div>
+              )
+            }
+
+            const statusBadge =
+              section.status === 'added'
+                ? 'border-mint/40 bg-mint/10 text-mint'
+                : section.status === 'removed'
+                  ? 'border-danger/40 bg-danger/10 text-danger'
+                  : 'border-amber/40 bg-amber/10 text-amber'
+
+            const statusLabel =
+              section.status === 'added'
+                ? 'Added'
+                : section.status === 'removed'
+                  ? 'Removed'
+                  : 'Modified'
+
+            const removedLines = section.removedLines
+            const addedLines = section.addedLines
+
+            return (
+              <div
+                key={section.key}
+                className="rounded-lg border border-line bg-ink overflow-hidden"
+              >
+                <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-line/60 bg-ink-soft/40">
+                  <span className="font-mono text-xs font-semibold text-text">
+                    {section.tag === '(Header)' ? 'Lyrics' : section.tag}
+                  </span>
+                  <span
+                    className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${statusBadge}`}
+                  >
+                    {statusLabel}
+                  </span>
+                </div>
+
+                {section.status !== 'removed' && (
+                  <div className="px-3 py-2.5 font-mono text-xs text-text leading-relaxed whitespace-pre-wrap break-words">
+                    {section.afterContent || ' '}
+                  </div>
+                )}
+
+                {(removedLines.length > 0 || addedLines.length > 0) && (
+                  <div className="border-t border-line/60 bg-ink-soft/25 px-3 py-2 space-y-1.5">
+                    <div className="text-[10px] font-semibold uppercase tracking-wide text-text-muted">
+                      Changes in this section
+                    </div>
+                    <div className="space-y-0.5 font-mono text-[11px]">
+                      {removedLines.map((line, idx) => (
+                        <div
+                          key={`rm-${idx}`}
+                          className="rounded px-2 py-0.5 bg-danger/10 text-danger/90 line-through decoration-danger/50 whitespace-pre-wrap break-words"
+                        >
+                          {line || ' '}
+                        </div>
+                      ))}
+                      {addedLines.map((line, idx) => (
+                        <div
+                          key={`add-${idx}`}
+                          className="rounded px-2 py-0.5 bg-mint/10 text-mint whitespace-pre-wrap break-words"
+                        >
+                          {line || ' '}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }
@@ -255,8 +438,7 @@ export function ReviewChangesSheet({
               )}
 
               {hasLyricsChange && (
-                <FieldDiffBlock
-                  label="Lyrics"
+                <LyricsDiffBlock
                   before={baseResult.lyrics}
                   after={proposedResult.lyrics}
                   grouped={isMultiField}

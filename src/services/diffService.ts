@@ -12,6 +12,134 @@ export interface LyricSectionBlock {
   readonly content: string
 }
 
+export interface LyricSectionDiff {
+  readonly key: string
+  readonly tag: string
+  readonly status: 'unchanged' | 'modified' | 'added' | 'removed'
+  readonly beforeContent: string
+  readonly afterContent: string
+  readonly diff: readonly DiffLine[]
+  readonly addedLines: readonly string[]
+  readonly removedLines: readonly string[]
+}
+
+/**
+ * Formats a section tag like "[Verse 2]" as "Verse 2" for compact labels.
+ */
+export function formatSectionLabel(tag: string): string {
+  const trimmed = tag.trim()
+  if (trimmed === '(Header)') return 'Header'
+  return trimmed.replace(/^\[(.*)\]$/, '$1').trim() || trimmed
+}
+
+/**
+ * Compares lyrics section-by-section, keeping the proposed section order while
+ * collapsing unchanged sections and surfacing per-section added/removed lines.
+ */
+export function diffLyricSections(
+  beforeLyrics: string,
+  afterLyrics: string,
+): LyricSectionDiff[] {
+  const beforeSections = parseSections(beforeLyrics)
+  const afterSections = parseSections(afterLyrics)
+
+  const keyWithOccurrence = (sections: readonly LyricSectionBlock[]) => {
+    const counts = new Map<string, number>()
+    return sections.map((sec) => {
+      const base = sec.tag.trim().toLowerCase()
+      const idx = counts.get(base) ?? 0
+      counts.set(base, idx + 1)
+      return { sec, key: `${base}#${idx}` }
+    })
+  }
+
+  const keyedBefore = keyWithOccurrence(beforeSections)
+  const keyedAfter = keyWithOccurrence(afterSections)
+  const beforeByKey = new Map(keyedBefore.map((entry) => [entry.key, entry.sec]))
+  const matchedBeforeKeys = new Set<string>()
+
+  const results: LyricSectionDiff[] = []
+
+  const buildDiff = (
+    key: string,
+    tag: string,
+    beforeContent: string,
+    afterContent: string,
+    status: LyricSectionDiff['status'],
+  ): LyricSectionDiff => {
+    if (status === 'unchanged') {
+      return {
+        key,
+        tag,
+        status,
+        beforeContent,
+        afterContent,
+        diff: [],
+        addedLines: [],
+        removedLines: [],
+      }
+    }
+    const diff = computeLineDiff(beforeContent, afterContent)
+    const addedLines =
+      status === 'removed'
+        ? []
+        : diff.filter((d) => d.kind === 'added').map((d) => d.text)
+    const removedLines =
+      status === 'added'
+        ? []
+        : diff.filter((d) => d.kind === 'removed').map((d) => d.text)
+    return {
+      key,
+      tag,
+      status,
+      beforeContent,
+      afterContent,
+      diff,
+      addedLines,
+      removedLines,
+    }
+  }
+
+  for (const { sec: afterSec, key } of keyedAfter) {
+    const beforeSec = beforeByKey.get(key)
+    if (!beforeSec) {
+      results.push(buildDiff(key, afterSec.tag, '', afterSec.content, 'added'))
+      continue
+    }
+    matchedBeforeKeys.add(key)
+    const same = beforeSec.content === afterSec.content
+    results.push(
+      buildDiff(
+        key,
+        afterSec.tag,
+        beforeSec.content,
+        afterSec.content,
+        same ? 'unchanged' : 'modified',
+      ),
+    )
+  }
+
+  // Include any removed sections in their original order.
+  for (let i = 0; i < keyedBefore.length; i++) {
+    const { sec: beforeSec, key } = keyedBefore[i]
+    if (matchedBeforeKeys.has(key)) continue
+    const removedEntry = buildDiff(key, beforeSec.tag, beforeSec.content, '', 'removed')
+    // Place right after the closest preceding matched section if one exists.
+    let insertAt = results.length
+    for (let p = i - 1; p >= 0; p--) {
+      const prevKey = keyedBefore[p].key
+      const foundIdx = results.findIndex((r) => r.key === prevKey)
+      if (foundIdx !== -1) {
+        insertAt = foundIdx + 1
+        break
+      }
+    }
+    results.splice(insertAt, 0, removedEntry)
+  }
+
+  return results
+}
+
 const TAG_LINE_RE = /^\s*\[(.+?)\]\s*$/
 
 /**
